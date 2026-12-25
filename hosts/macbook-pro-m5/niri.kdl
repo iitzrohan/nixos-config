@@ -24,35 +24,3 @@ output "eDP-1" {
         }
     }
 }
-
-// Named workspaces (empty workspaces stay hidden in Noctalia's top bar until an app opens).
-// Jump directly with Mod+1..4; dynamic workspaces still appear below for ad-hoc tasks.
-workspace "web"
-workspace "code"
-workspace "media"
-workspace "gaming"
-
-// Workspace 1 — Web browsers (Picture-in-Picture stays on your current workspace)
-window-rule {
-    match app-id=r#"^(firefox|google-chrome)$"#
-    exclude title=r#"^Picture-in-Picture$"#
-    open-on-workspace "web"
-}
-
-// Workspace 2 — IDEs & coding
-window-rule {
-    match app-id=r#"^(antigravity-app|dev\.zed\.Zed)$"#
-    open-on-workspace "code"
-}
-
-// Workspace 3 — Media & streaming
-window-rule {
-    match app-id=r#"^(com\.stremio\.Stremio|mpv)$"#
-    open-on-workspace "media"
-}
-
-// Workspace 4 — Gaming
-window-rule {
-    match app-id=r#"^(steam|steam_app_.*|org\.aurorasilicon\.Play|gamescope)$"#
-    open-on-workspace "gaming"
-}
