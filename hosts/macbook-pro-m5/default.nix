@@ -29,6 +29,7 @@
       enable = true;
       apps = [
         "com.github.tchx84.Flatseal"
+        "com.stremio.Stremio"
       ];
     };
 
