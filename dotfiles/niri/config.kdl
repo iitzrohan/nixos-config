@@ -102,27 +102,74 @@ window-rule {
     clip-to-geometry true
 }
 
-// Wide default workspace width for browsers, IDEs, and gaming launchers
+// --- Window Sizing, Tiling, Floating, Privacy & VRR Rules ---
+
+// Wide default workspace width for browsers, IDEs, streaming, and gaming launchers
 window-rule {
-    match app-id=r#"^(antigravity-app|dev\.zed\.Zed|firefox|google-chrome|steam|org\.aurorasilicon\.Play)$"#
+    match app-id=r#"^(antigravity-app|dev\.zed\.Zed|firefox|google-chrome|com\.stremio\.Stremio|org\.aurorasilicon\.Play)$"#
     default-column-width { proportion 0.8; }
 }
 
-// Comfortable default width for image viewer
+// Main Steam window tiled wide (popups/dialogs float via rule below)
 window-rule {
-    match app-id=r#"^imv$"#
+    match app-id=r#"^steam$"# title=r#"^Steam$"#
+    default-column-width { proportion 0.8; }
+}
+
+// Comfortable width for file manager, app store, and media viewers
+window-rule {
+    match app-id=r#"^(com\.system76\.CosmicFiles|com\.system76\.CosmicStore|imv|mpv)$"#
     default-column-width { proportion 0.65; }
 }
 
-// Float Picture-in-Picture & compact companion utility windows
+// Float Steam sub-windows (Settings, Game Properties, Friends, Sign In, Updater)
 window-rule {
-    match app-id=r#"^(firefox|google-chrome)$"# title="^Picture-in-Picture$"
+    match app-id=r#"^steam$"#
+    exclude title=r#"^Steam$"#
     open-floating true
 }
 
+// Tuck Steam notification toasts into bottom-right without stealing focus
 window-rule {
-    match app-id=r#"^(com\.system76\.CosmicFilesDialog|com\.github\.tchx84\.Flatseal|org\.localsend\.localsend_app|localsend_app|ca\.andyholmes\.Valent|scrcpy|io\.github\.seadve\.Kooha)$"#
+    match app-id=r#"^steam$"# title=r#"^notificationtoasts_\d+_desktop$"#
     open-floating true
+    default-floating-position x=10 y=10 relative-to="bottom-right"
+    open-focused false
+}
+
+// Float browser Picture-in-Picture neatly in the bottom-right corner
+window-rule {
+    match app-id=r#"^(firefox|google-chrome)$"# title=r#"^Picture-in-Picture$"#
+    open-floating true
+    default-floating-position x=16 y=16 relative-to="bottom-right"
+}
+
+// Float browser utility dialogs (Bookmarks/History Library, About, extension popups)
+window-rule {
+    match app-id=r#"^firefox$"# title=r#"^(Library|About Mozilla Firefox|Extension:.*)$"#
+    open-floating true
+}
+
+// Float Bitwarden Vault at a clean centered size and redact from screen capture/recordings
+window-rule {
+    match app-id=r#"^bitwarden$"#
+    open-floating true
+    default-column-width { fixed 920; }
+    default-window-height { fixed 680; }
+    block-out-from "screen-capture"
+}
+
+// Float system portals, file pickers, and compact companion utilities
+window-rule {
+    match app-id=r#"^(com\.system76\.CosmicFilesDialog|xdg-desktop-portal-gtk|xdg-desktop-portal-gnome|com\.github\.tchx84\.Flatseal|org\.localsend\.localsend_app|localsend_app|ca\.andyholmes\.Valent|de\.feschber\.LanMouse|scrcpy|uxplay|io\.github\.seadve\.Kooha)$"#
+    open-floating true
+}
+
+// Float GPG / Polkit authentication prompts and redact from screen capture
+window-rule {
+    match app-id=r#"^(gcr-prompter|pinentry.*)$"#
+    open-floating true
+    block-out-from "screen-capture"
 }
 
 // Engage on-demand ProMotion / adaptive VRR automatically for media players and games
