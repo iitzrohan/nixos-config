@@ -24,3 +24,38 @@ output "eDP-1" {
         }
     }
 }
+
+// Named workspaces (empty workspaces stay hidden in Noctalia's top bar via hide_when_empty).
+// Jump directly with Mod+1..4; dynamic workspaces still appear below for ad-hoc tasks.
+// Note: Newly added named workspaces appear at the bottom during a live mid-session reload,
+// then stay ordered cleanly 1..4 on every fresh login/reboot.
+workspace "web"
+workspace "code"
+workspace "media"
+workspace "gaming"
+
+// Workspace 1 — Web browsers (Picture-in-Picture stays on your active workspace)
+window-rule {
+    match app-id=r#"^(firefox|google-chrome)$"#
+    exclude title=r#"^Picture-in-Picture$"#
+    open-on-workspace "web"
+}
+
+// Workspace 2 — IDEs & code editors
+window-rule {
+    match app-id=r#"^(antigravity-app|antigravity|dev\.zed\.Zed|com\.system76\.CosmicEdit)$"#
+    open-on-workspace "code"
+}
+
+// Workspace 3 — Media & streaming
+window-rule {
+    match app-id=r#"^(com\.stremio\.Stremio|mpv)$"#
+    open-on-workspace "media"
+}
+
+// Workspace 4 — Gaming (Steam notification toasts stay on your active workspace)
+window-rule {
+    match app-id=r#"^(steam|steam_app_.*|org\.aurorasilicon\.Play|gamescope)$"#
+    exclude title=r#"^notificationtoasts_\d+_desktop$"#
+    open-on-workspace "gaming"
+}

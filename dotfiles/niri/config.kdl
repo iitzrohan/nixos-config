@@ -106,7 +106,7 @@ window-rule {
 
 // Wide default workspace width for browsers, IDEs, streaming, and gaming launchers
 window-rule {
-    match app-id=r#"^(antigravity-app|dev\.zed\.Zed|firefox|google-chrome|com\.stremio\.Stremio|org\.aurorasilicon\.Play)$"#
+    match app-id=r#"^(antigravity-app|antigravity|dev\.zed\.Zed|firefox|google-chrome|com\.stremio\.Stremio|org\.aurorasilicon\.Play)$"#
     default-column-width { proportion 0.8; }
 }
 
@@ -116,9 +116,9 @@ window-rule {
     default-column-width { proportion 0.8; }
 }
 
-// Comfortable width for file manager, app store, and media viewers
+// Comfortable width for text editor, file manager, app store, and media viewers
 window-rule {
-    match app-id=r#"^(com\.system76\.CosmicFiles|com\.system76\.CosmicStore|imv|mpv)$"#
+    match app-id=r#"^(com\.system76\.CosmicEdit|com\.system76\.CosmicFiles|com\.system76\.CosmicStore|imv|mpv)$"#
     default-column-width { proportion 0.65; }
 }
 
