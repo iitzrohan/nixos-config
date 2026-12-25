@@ -43,6 +43,20 @@ in
       enableWsi = !isArm;
     };
 
+    # Prevent Steam pw-audio-namespace + Proton winepulse device-refresh infinite loopback churn:
+    # WirePlumber's optional node.audio-group creates/destroys a public Audio/Source + Stream/Input/Audio
+    # loopback on every transient winepulse probe (~10 Hz), spamming pipewire-pulse and flashing
+    # desktop microphone privacy OSDs over fullscreen games. Game audio still routes directly to
+    # the default PipeWire sink/source with lower latency.
+    services.pipewire.wireplumber.extraConfig."99-disable-steam-audio-group-loop" = {
+      "wireplumber.profiles" = {
+        main = {
+          "node.audio-group" = "disabled";
+          "hooks.linking.target.find-audio-group" = "disabled";
+        };
+      };
+    };
+
     environment.systemPackages =
       (with pkgs; [
         mangohud
