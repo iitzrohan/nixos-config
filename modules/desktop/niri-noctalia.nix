@@ -433,6 +433,185 @@ let
     '';
   };
 
+  # Event-driven GNOME-style "App is ready" clickable notifier for background Niri windows.
+  # Watches `niri msg -j event-stream` (0% idle CPU, zero forks on normal window events).
+  # When a non-focused window becomes urgent (e.g. CLI `gh` opening a tab in Firefox on another
+  # workspace), pops a transient clickable notification; clicking it switches straight to that
+  # window, and focusing the window manually auto-dismisses the notification immediately.
+  niriUrgentNotifyScript = pkgs.writeShellApplication {
+    name = "niri-urgent-notify";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.jq
+      pkgs.libnotify
+      pkgs.systemd
+      niriPkg
+    ];
+    text = ''
+      run_dir="''${XDG_RUNTIME_DIR:-/tmp}/niri-urgent-notify-$$"
+      mkdir -p "$run_dir"
+
+      cleanup() {
+        local f pid
+        for f in "$run_dir"/pid.*; do
+          [ -r "$f" ] || continue
+          IFS= read -r pid < "$f" || true
+          [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+        done
+        rm -rf "$run_dir"
+      }
+      trap cleanup EXIT INT TERM
+
+      close_notif_for() {
+        local wid="$1" nid="" pid=""
+        if [ -r "$run_dir/id.$wid" ]; then
+          IFS= read -r nid < "$run_dir/id.$wid" || true
+          rm -f "$run_dir/id.$wid"
+          if [[ "$nid" =~ ^[0-9]+$ ]] && (( nid > 0 )); then
+            busctl --user call org.freedesktop.Notifications \
+              /org/freedesktop/Notifications \
+              org.freedesktop.Notifications \
+              CloseNotification u "$nid" >/dev/null 2>&1 || true
+          fi
+        fi
+        if [ -r "$run_dir/pid.$wid" ]; then
+          IFS= read -r pid < "$run_dir/pid.$wid" || true
+          rm -f "$run_dir/pid.$wid"
+          [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+        fi
+      }
+
+      resolve_desktop() {
+        local app_id="$1" d="" f="" name="" icon="" key="" val="" in_entry=0
+        local lower_id="''${app_id,,}"
+        local dirs=(
+          "$HOME/.local/share/applications"
+          "$HOME/.local/share/flatpak/exports/share/applications"
+          "/var/lib/flatpak/exports/share/applications"
+          "/run/current-system/sw/share/applications"
+        )
+        local candidate=""
+        for d in "''${dirs[@]}"; do
+          [ -d "$d" ] || continue
+          if [ -r "$d/''${app_id}.desktop" ]; then
+            candidate="$d/''${app_id}.desktop"
+            break
+          fi
+          if [ -r "$d/''${lower_id}.desktop" ]; then
+            candidate="$d/''${lower_id}.desktop"
+            break
+          fi
+        done
+
+        if [ -n "$candidate" ]; then
+          while IFS= read -r line; do
+            case "$line" in
+              "[Desktop Entry]") in_entry=1 ;;
+              "["*) [ "$in_entry" -eq 1 ] && break ;;
+              *=*)
+                [ "$in_entry" -eq 1 ] || continue
+                key="''${line%%=*}"
+                val="''${line#*=}"
+                if [ "$key" = "Name" ] && [ -z "$name" ]; then
+                  name="$val"
+                elif [ "$key" = "Icon" ] && [ -z "$icon" ]; then
+                  icon="$val"
+                fi
+                ;;
+            esac
+          done < "$candidate"
+        fi
+
+        if [ -z "$name" ]; then
+          # Prettify reverse-DNS / hyphenated app_id (e.g. dev.zed.Zed -> Zed, google-chrome -> Google Chrome)
+          local base="''${app_id##*.}"
+          base="''${base%-app}"
+          base="''${base//-/ }"
+          name="''${base^}"
+        fi
+        [ -n "$icon" ] || icon="$lower_id"
+        printf '%s\t%s\n' "$name" "$icon"
+      }
+
+      handle_urgent() {
+        local wid="$1"
+        local win_json="" ws_json="" info=""
+        win_json="$(niri msg -j windows 2>/dev/null || true)"
+        [ -n "$win_json" ] || return 0
+        ws_json="$(niri msg -j workspaces 2>/dev/null || true)"
+        [ -n "$ws_json" ] || ws_json="[]"
+
+        info="$(jq -nr \
+          --argjson wins "$win_json" \
+          --argjson wss "$ws_json" \
+          --argjson wid "$wid" '
+          ($wins | map(select(.id == $wid)) | first) as $w
+          | if $w == null or ($w.is_focused // false) then empty else
+              ($wss | map(select(.id == $w.workspace_id)) | first) as $ws
+              | "\($w.app_id // "App")\t\($w.title // "")\t\($ws.idx // "")\t\($ws.name // "")"
+            end
+        ' 2>/dev/null || true)"
+        [ -n "$info" ] || return 0
+
+        local app_id="" title="" ws_idx="" ws_name=""
+        IFS=$'\t' read -r app_id title ws_idx ws_name <<< "$info"
+
+        local app_name="" app_icon=""
+        IFS=$'\t' read -r app_name app_icon <<< "$(resolve_desktop "$app_id")"
+
+        local body=""
+        if [ -n "$ws_idx" ] && [ -n "$ws_name" ]; then
+          body="Open on workspace $ws_idx ($ws_name)"
+        elif [ -n "$ws_idx" ]; then
+          body="Open on workspace $ws_idx"
+        else
+          body="Click to switch to $app_name"
+        fi
+        if [ -n "$title" ] && [ "$title" != "$app_name" ]; then
+          if (( ''${#title} > 56 )); then
+            title="''${title:0:55}…"
+          fi
+          body="$title — $body"
+        fi
+
+        close_notif_for "$wid"
+
+        (
+          id_file="$run_dir/id.$wid"
+          action="$(timeout 12 notify-send \
+            -e -t 8000 \
+            -a "$app_name" \
+            -i "$app_icon" \
+            --id-fd 3 \
+            -A "default=Switch" \
+            "$app_name is ready" \
+            "$body" \
+            3>"$id_file" 2>/dev/null || true)"
+          rm -f "$id_file" "$run_dir/pid.$wid"
+          if [ "$action" = "default" ]; then
+            niri msg action focus-window --id "$wid" >/dev/null 2>&1 || true
+          fi
+        ) &
+        printf '%s\n' "$!" > "$run_dir/pid.$wid"
+      }
+
+      while IFS= read -r line; do
+        case "$line" in
+          *'"WindowUrgencyChanged"'*'"urgent":true'*)
+            if [[ "$line" =~ \"id\":([0-9]+) ]]; then
+              handle_urgent "''${BASH_REMATCH[1]}"
+            fi
+            ;;
+          *'"WindowUrgencyChanged"'*'"urgent":false'*)
+            if [[ "$line" =~ \"id\":([0-9]+) ]]; then
+              close_notif_for "''${BASH_REMATCH[1]}"
+            fi
+            ;;
+        esac
+      done < <(niri msg -j event-stream)
+    '';
+  };
+
   mpvConfig = pkgs.writeText "mpv.conf" (
     if config.my.isAurora then
       ''
@@ -509,6 +688,22 @@ in
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${displayRefreshScript}/bin/display-refresh restore";
+      };
+    };
+
+    # Event-driven GNOME-style clickable "App is ready" notifications on background window urgency.
+    systemd.user.services.niri-urgent-notify = {
+      description = "GNOME-style clickable notifications for urgent background Niri windows";
+      partOf = [ "graphical-session.target" ];
+      after = [
+        "graphical-session.target"
+        "noctalia.service"
+      ];
+      wantedBy = [ "graphical-session.target" ];
+      serviceConfig = {
+        ExecStart = "${niriUrgentNotifyScript}/bin/niri-urgent-notify";
+        Restart = "on-failure";
+        RestartSec = 3;
       };
     };
 

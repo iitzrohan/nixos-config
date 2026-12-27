@@ -269,12 +269,13 @@ tomlFormat.generate "noctalia-config.toml" ({
 
   notification = {
     position = "top_right";
-    offset_x = 12;
-    offset_y = 10;
-    width = 350;
+    offset_x = 8;
+    offset_y = if cfg.notchBar then 45 else 10;
+    width = 360;
     background_opacity = 0.96;
     border = true;
     group_by_app = true;
+    show_app_name = false;
   };
 
   osd = {
