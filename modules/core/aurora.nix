@@ -55,6 +55,26 @@ in
     # Override with `aurora.cec.enable = true;` in a host file if you use TV HDMI-CEC.
     aurora.cec.enable = mkAuroraDefault false;
 
+    # NVMe longevity & Btrfs write efficiency: avoid read-triggered atime metadata writes
+    # and coalesce Btrfs transaction commits to 60s (appends cleanly to Aurora's compress=zstd:1).
+    fileSystems."/".options = [
+      "noatime"
+      "commit=60"
+    ];
+    fileSystems."/home".options = [
+      "noatime"
+      "commit=60"
+    ];
+
+    # Aurora Btrfs already uses kernel `discard=async`; weekly bulk fstrim is redundant wear.
+    services.fstrim.enable = mkAuroraDefault false;
+
+    # Apple Silicon Macs have no cellular WWAN modem; drop idle ModemManager (~24 MiB RAM).
+    networking.modemmanager.enable = mkAuroraDefault false;
+
+    # Keep CUPS socket-activated on demand without idle `cups-browsed` mDNS polling (~26 MiB RAM).
+    services.printing.browsed.enable = mkAuroraDefault false;
+
     # When running Niri + Noctalia, switch Aurora to `minimal` so zero GNOME/KDE
     # packages are pulled in, while preserving Aurora's Apple Silicon stack.
     aurora.desktop = lib.mkIf useMinimal (lib.mkForce "minimal");

@@ -335,11 +335,30 @@ in
   documentation.nixos.enable = lib.mkDefault false;
   programs.nano.enable = lib.mkDefault false;
 
-  # Cap persistent journal disk usage and reduce NVMe flush frequency (especially on Btrfs).
+  # Cap persistent journal and coredump disk usage and reduce NVMe flush frequency (especially on Btrfs).
   services.journald.settings.Journal = {
     SystemMaxUse = lib.mkDefault "200M";
     MaxRetentionSec = lib.mkDefault "2week";
     SyncIntervalSec = lib.mkDefault "15m";
+  };
+  systemd.coredump.settings.Coredump = {
+    MaxUse = lib.mkDefault "200M";
+  };
+
+  # Zero-tradeoff efficiency & responsiveness tuning:
+  # - Pack unbound background kernel workqueues onto E-cores without throttling P-core boost.
+  # - Coalesce background dirty writebacks to 15s/60s (matches Btrfs commit=60, cuts NVMe wakeups).
+  # - Tune VM for fast in-RAM zstd ZRAM (`page-cluster=0`, `swappiness=100`) and warm dentry/inode
+  #   caches (`vfs_cache_pressure=50`) for snappier warm builds and zero interactive stalls.
+  boot.kernelParams = [ "workqueue.power_efficient=1" ];
+  boot.kernel.sysctl = {
+    "vm.dirty_writeback_centisecs" = lib.mkDefault 1500;
+    "vm.dirty_expire_centisecs" = lib.mkDefault 6000;
+    "vm.swappiness" = lib.mkDefault 100;
+    "vm.page-cluster" = lib.mkDefault 0;
+    "vm.watermark_boost_factor" = lib.mkDefault 0;
+    "vm.watermark_scale_factor" = lib.mkDefault 125;
+    "vm.vfs_cache_pressure" = lib.mkDefault 50;
   };
 
   # Ensure nix flakes & commands are enabled on non-Aurora hosts too.
@@ -347,6 +366,18 @@ in
     "nix-command"
     "flakes"
   ];
+
+  # Keep Nix store lean automatically in the background (weekly hardlink dedup & 14-day GC)
+  # without slowing down local builds (`auto-optimise-store` intentionally remains false).
+  nix.optimise = {
+    automatic = lib.mkDefault true;
+    dates = lib.mkDefault [ "weekly" ];
+  };
+  nix.gc = {
+    automatic = lib.mkDefault true;
+    dates = lib.mkDefault "weekly";
+    options = lib.mkDefault "--delete-older-than 14d";
+  };
 
   # Keep desktop audio, media playback, and UI animations completely smooth even during
   # heavy local Nix builds by yielding nix-daemon CPU and NVMe I/O to interactive apps.

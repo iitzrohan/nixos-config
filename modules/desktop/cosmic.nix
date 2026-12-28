@@ -464,8 +464,8 @@ let
 
       while true; do
         apply_mode
-        # Sleep inside Bash with zero forks; wakes immediately when applet writes wake_fifo.
-        IFS= read -r -t 30 -u 3 || true
+        # Pure event-driven blocking wait (0 wakeups/hr); wakes immediately via wake_fifo.
+        IFS= read -r -u 3 || true
       done
     '';
   };

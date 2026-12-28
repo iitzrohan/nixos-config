@@ -53,7 +53,7 @@ let
       state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/aurora-controls"
       mkdir -p "$state_dir"
 
-      # Zero-fork sleep channel: `read -t 4 -u 3` sleeps inside Bash without spawning
+      # Zero-fork sleep channel: `read -t 8 -u 3` sleeps inside Bash without spawning
       # `sleep`, and toggles can write a byte to wake the loop immediately.
       wake_fifo="''${XDG_RUNTIME_DIR:-/tmp}/aurora-ambient.wake"
       rm -f "$wake_fifo"
@@ -172,10 +172,10 @@ let
 
         if (( ct >= 2000 && ct <= 10000 )); then
           # Re-anchor immediately after suspend/resume; otherwise smooth gently.
-          if (( dt > 15 )); then
+          if (( dt > 20 )); then
             ct_ema="$ct"
           elif (( lux < 0 || lux >= 2 )); then
-            ct_ema=$(( (12 * ct + 88 * ct_ema + 50) / 100 ))
+            ct_ema=$(( (20 * ct + 80 * ct_ema + 50) / 100 ))
           fi
         fi
 
@@ -220,8 +220,8 @@ let
           fi
         fi
 
-        # Zero-fork 4-second wait (wakes immediately if signaled via wake_fifo).
-        IFS= read -r -t 4 -u 3 || true
+        # Zero-fork 8-second wait (wakes immediately if signaled via wake_fifo).
+        IFS= read -r -t 8 -u 3 || true
       done
     '';
   };

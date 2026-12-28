@@ -305,24 +305,31 @@ fn bar_divider<'a>(height: f32) -> Element<'a, Message> {
 
 impl SysMonApplet {
     fn refresh(&mut self) {
+        let popup_open = self.popup.is_some();
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f64().max(0.2);
         self.last_tick = now;
 
-        self.system.refresh_cpu_specifics(
-            CpuRefreshKind::nothing()
-                .with_usage()
-                .with_frequency(),
-        );
-        self.system
-            .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
+        let mut cpu_kind = CpuRefreshKind::nothing().with_usage();
+        if popup_open || self.config.show_cpu_freq {
+            cpu_kind = cpu_kind.with_frequency();
+        }
+        self.system.refresh_cpu_specifics(cpu_kind);
+
+        let mut mem_kind = MemoryRefreshKind::nothing().with_ram();
+        if popup_open {
+            mem_kind = mem_kind.with_swap();
+        }
+        self.system.refresh_memory_specifics(mem_kind);
 
         self.cpu_pct = self.system.global_cpu_usage();
         let cpus = self.system.cpus();
         if !cpus.is_empty() {
             self.num_cpus = cpus.len() as f32;
-            let sum_mhz: u64 = cpus.iter().map(|c| c.frequency()).sum();
-            self.cpu_freq_ghz = (sum_mhz as f32 / cpus.len() as f32) / 1000.0;
+            if popup_open || self.config.show_cpu_freq {
+                let sum_mhz: u64 = cpus.iter().map(|c| c.frequency()).sum();
+                self.cpu_freq_ghz = (sum_mhz as f32 / cpus.len() as f32) / 1000.0;
+            }
         }
 
         const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -335,58 +342,72 @@ impl SysMonApplet {
         } else {
             0.0
         };
-        self.swap_total_gib = self.system.total_swap() as f64 / GIB;
-        self.swap_used_gib = self.system.used_swap() as f64 / GIB;
-
-        if let Ok(load) = System::load_average() {
-            self.load_avg = (load.one, load.five, load.fifteen);
-        }
-        self.uptime_secs = System::uptime().unwrap_or(0);
-
-        // Networks
-        self.networks.refresh(true);
-        let (mut rx, mut tx) = (0u64, 0u64);
-        for (name, data) in &self.networks {
-            if let Some(name) = name.to_str()
-                && is_physical_iface(name)
-            {
-                rx = rx.saturating_add(data.received());
-                tx = tx.saturating_add(data.transmitted());
+        if popup_open {
+            self.swap_total_gib = self.system.total_swap() as f64 / GIB;
+            self.swap_used_gib = self.system.used_swap() as f64 / GIB;
+            if let Ok(load) = System::load_average() {
+                self.load_avg = (load.one, load.five, load.fifteen);
             }
+            self.uptime_secs = System::uptime().unwrap_or(0);
         }
-        self.net_rx_bps = rx as f64 / dt;
-        self.net_tx_bps = tx as f64 / dt;
-        self.session_rx_bytes = self.session_rx_bytes.saturating_add(rx);
-        self.session_tx_bytes = self.session_tx_bytes.saturating_add(tx);
 
-        // Disks
-        self.disks.refresh(true);
-        let mut seen = HashSet::new();
-        let (mut rd, mut wr) = (0u64, 0u64);
-        for disk in &self.disks {
-            if disk.mount_point() == Path::new("/") {
-                let total = disk.total_space();
-                let avail = disk.available_space();
-                let used = total.saturating_sub(avail);
-                self.root_total_gb = total as f64 / 1_000_000_000.0;
-                self.root_used_gb = used as f64 / 1_000_000_000.0;
-                self.root_pct = if total > 0 {
-                    ((used as f64 / total as f64) * 100.0).round() as u32
-                } else {
-                    0
-                };
+        // Networks (only poll when shown on the bar or while popover is open)
+        if popup_open || self.config.show_net {
+            self.networks.refresh(true);
+            let (mut rx, mut tx) = (0u64, 0u64);
+            for (name, data) in &self.networks {
+                if let Some(name) = name.to_str()
+                    && is_physical_iface(name)
+                {
+                    rx = rx.saturating_add(data.received());
+                    tx = tx.saturating_add(data.transmitted());
+                }
             }
-            if seen.insert(disk.name().to_os_string()) {
-                let u = disk.usage();
-                rd = rd.saturating_add(u.read_bytes);
-                wr = wr.saturating_add(u.written_bytes);
-            }
+            self.net_rx_bps = rx as f64 / dt;
+            self.net_tx_bps = tx as f64 / dt;
+            self.session_rx_bytes = self.session_rx_bytes.saturating_add(rx);
+            self.session_tx_bytes = self.session_tx_bytes.saturating_add(tx);
         }
-        self.disk_read_bps = rd as f64 / dt;
-        self.disk_write_bps = wr as f64 / dt;
 
-        // Hardware SMC sensors (zero forks!)
-        self.sensors = self.sensor_paths.read();
+        // Disks (skip /proc/mounts + statvfs + /proc/diskstats completely when closed & hidden)
+        if popup_open || self.config.show_disk {
+            self.disks.refresh(true);
+            let mut seen = HashSet::new();
+            let (mut rd, mut wr) = (0u64, 0u64);
+            for disk in &self.disks {
+                if disk.mount_point() == Path::new("/") {
+                    let total = disk.total_space();
+                    let avail = disk.available_space();
+                    let used = total.saturating_sub(avail);
+                    self.root_total_gb = total as f64 / 1_000_000_000.0;
+                    self.root_used_gb = used as f64 / 1_000_000_000.0;
+                    self.root_pct = if total > 0 {
+                        ((used as f64 / total as f64) * 100.0).round() as u32
+                    } else {
+                        0
+                    };
+                }
+                if seen.insert(disk.name().to_os_string()) {
+                    let u = disk.usage();
+                    rd = rd.saturating_add(u.read_bytes);
+                    wr = wr.saturating_add(u.written_bytes);
+                }
+            }
+            self.disk_read_bps = rd as f64 / dt;
+            self.disk_write_bps = wr as f64 / dt;
+        }
+
+        // Hardware SMC sensors: minimal 2-file bar summary when closed, full snapshot when open
+        self.sensors = if popup_open {
+            self.sensor_paths.read()
+        } else {
+            self.sensor_paths.read_bar_summary(
+                self.config.show_cpu_temp,
+                self.config.show_gpu_temp,
+                self.config.show_power,
+                self.config.show_fan,
+            )
+        };
 
         push_history(&mut self.cpu_history, self.cpu_pct);
         push_history(&mut self.ram_history, self.ram_pct);
@@ -395,7 +416,7 @@ impl SysMonApplet {
         }
 
         // Only scan process table while popover is open (0.0% overhead at idle!)
-        if self.popup.is_some() {
+        if popup_open {
             self.refresh_top_processes();
         }
     }
@@ -484,7 +505,12 @@ impl cosmic::Application for SysMonApplet {
         let networks = Networks::new_with_refreshed_list().expect("init sysinfo Networks");
         let disks = Disks::new_with_refreshed_list().expect("init sysinfo Disks");
         let sensor_paths = SensorPaths::discover();
-        let sensors = sensor_paths.read();
+        let sensors = sensor_paths.read_bar_summary(
+            config.show_cpu_temp,
+            config.show_gpu_temp,
+            config.show_power,
+            config.show_fan,
+        );
 
         let mut applet = Self {
             core,
@@ -532,7 +558,7 @@ impl cosmic::Application for SysMonApplet {
         let interval = if self.popup.is_some() {
             Duration::from_secs(1)
         } else {
-            Duration::from_secs(2)
+            Duration::from_secs(3)
         };
         Subscription::batch([
             cosmic::iced::time::every(interval).map(|_| Message::Tick),
@@ -767,7 +793,8 @@ impl cosmic::Application for SysMonApplet {
             let btn = button::custom(widget::container(stack).padding([pad_major.min(6), 2]))
                 .class(theme::Button::AppletIcon)
                 .on_press_down(Message::TogglePopup);
-            return widget::autosize::autosize(btn, widget::Id::unique()).into();
+            return widget::autosize::autosize(btn, widget::Id::new("aurora-sysmon-autosize"))
+                .into();
         }
 
         if style == BarStyle::Text {
@@ -853,7 +880,8 @@ impl cosmic::Application for SysMonApplet {
             )
             .class(theme::Button::AppletIcon)
             .on_press_down(Message::TogglePopup);
-            return widget::autosize::autosize(btn, widget::Id::unique()).into();
+            return widget::autosize::autosize(btn, widget::Id::new("aurora-sysmon-autosize"))
+                .into();
         }
 
         // Borderless native COSMIC / macOS Sequoia telemetry strip:
@@ -1068,7 +1096,7 @@ impl cosmic::Application for SysMonApplet {
         .class(theme::Button::AppletIcon)
         .on_press_down(Message::TogglePopup);
 
-        widget::autosize::autosize(btn, widget::Id::unique()).into()
+        widget::autosize::autosize(btn, widget::Id::new("aurora-sysmon-autosize")).into()
     }
 
     fn view_window(&self, _id: window::Id) -> Element<'_, Self::Message> {

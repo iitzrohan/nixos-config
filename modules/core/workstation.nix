@@ -55,6 +55,7 @@ in
         };
         services.power-profiles-daemon.enable = mkWorkstationDefault true;
         services.printing.enable = mkWorkstationDefault true;
+        services.printing.browsed.enable = mkWorkstationDefault false;
         services.udisks2.enable = mkWorkstationDefault true;
         services.fwupd.enable = mkWorkstationDefault true;
         boot.plymouth.enable = mkWorkstationDefault true;

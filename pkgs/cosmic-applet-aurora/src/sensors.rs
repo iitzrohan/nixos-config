@@ -148,31 +148,140 @@ impl SensorPaths {
         paths
     }
 
-    pub fn read(&self) -> HardwareSensors {
-        let mut out = HardwareSensors::default();
-
+    fn read_cpu_temp(&self) -> (Option<f32>, Option<f32>) {
+        // On Apple Silicon, `macsmc_soc_die/temp1_input` returns the exact hardware max
+        // die temperature in a single SMC read — skip the 18 redundant per-cluster sensors.
         if let Some(ref soc_dir) = self.soc_die_hwmon
             && let Some(mc) = read_f32(&soc_dir.join("temp1_input"))
         {
-            out.soc_die_temp_c = Some(mc / 1000.0);
+            let c = mc / 1000.0;
+            return (Some(c), Some(c));
         }
 
-        if !self.cpu_temp_files.is_empty() {
+        let cpu = if !self.cpu_temp_files.is_empty() {
+            self.cpu_temp_files
+                .iter()
+                .filter_map(|p| read_f32(p))
+                .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.max(v))))
+                .map(|mc| mc / 1000.0)
+        } else if let Some(ref gen_dir) = self.generic_cpu_hwmon {
+            read_f32(&gen_dir.join("temp1_input")).map(|mc| mc / 1000.0)
+        } else {
+            None
+        };
+
+        (None, cpu)
+    }
+
+    /// Minimal 2-file read for the idle top-bar battery badge (`capacity` + `status`).
+    pub fn read_battery_badge(&self) -> Option<(u32, bool)> {
+        let bdir = self.battery_dir.as_ref()?;
+        let capacity_pct = read_u32(&bdir.join("capacity"))?;
+        let status = read_trimmed(&bdir.join("status")).unwrap_or_default();
+        Some((capacity_pct, status.eq_ignore_ascii_case("Charging")))
+    }
+
+    /// Full battery telemetry read (skips all CPU/GPU/NAND/fan/ALS SMC sensors).
+    pub fn read_battery(&self) -> Option<BatteryTelemetry> {
+        let bdir = self.battery_dir.as_ref()?;
+        let capacity_pct = read_u32(&bdir.join("capacity")).unwrap_or(0);
+        let status = read_trimmed(&bdir.join("status")).unwrap_or_else(|| "Unknown".into());
+        let cycle_count = read_u32(&bdir.join("cycle_count"));
+        let voltage_v = read_f32(&bdir.join("voltage_now")).map(|v| v / 1_000_000.0);
+        let energy_now_wh = read_f32(&bdir.join("energy_now"))
+            .map(|v| v / 1_000_000.0)
+            .or_else(|| {
+                let charge_ah = read_f32(&bdir.join("charge_now"))? / 1_000_000.0;
+                Some(charge_ah * voltage_v?)
+            });
+        let energy_full_wh = read_f32(&bdir.join("energy_full"))
+            .map(|v| v / 1_000_000.0)
+            .or_else(|| {
+                let charge_ah = read_f32(&bdir.join("charge_full"))? / 1_000_000.0;
+                Some(charge_ah * voltage_v?)
+            });
+        let energy_design_wh =
+            read_f32(&bdir.join("energy_full_design")).map(|v| v / 1_000_000.0);
+        let health_pct = match (energy_full_wh, energy_design_wh) {
+            (Some(f), Some(d)) if d > 0.0 => Some((f / d) * 100.0),
+            _ => match (
+                read_f32(&bdir.join("charge_full")),
+                read_f32(&bdir.join("charge_full_design")),
+            ) {
+                (Some(f), Some(d)) if d > 0.0 => Some((f / d) * 100.0),
+                _ => None,
+            },
+        };
+        let power_w = read_f32(&bdir.join("power_now")).map(|v| v.abs() / 1_000_000.0);
+        let temp_c = read_f32(&bdir.join("temp")).map(|v| v / 10.0);
+        let charge_limit_pct = read_u32(&bdir.join("charge_control_end_threshold"));
+
+        Some(BatteryTelemetry {
+            capacity_pct,
+            status,
+            health_pct,
+            energy_now_wh,
+            energy_full_wh,
+            energy_design_wh,
+            cycle_count,
+            power_w,
+            voltage_v,
+            temp_c,
+            charge_limit_pct,
+        })
+    }
+
+    /// Lightweight top-bar sensor read when the SysMon popover is closed:
+    /// reads ONLY the enabled top-bar metrics (2 SMC reads by default on M5 instead of 40+).
+    pub fn read_bar_summary(
+        &self,
+        need_cpu_temp: bool,
+        need_gpu_temp: bool,
+        need_power: bool,
+        need_fan: bool,
+    ) -> HardwareSensors {
+        let mut out = HardwareSensors::default();
+
+        if need_cpu_temp {
+            let (soc, cpu) = self.read_cpu_temp();
+            out.soc_die_temp_c = soc;
+            out.cpu_temp_c = cpu;
+        }
+
+        if need_gpu_temp && !self.gpu_temp_files.is_empty() {
             let max_mc = self
-                .cpu_temp_files
+                .gpu_temp_files
                 .iter()
                 .filter_map(|p| read_f32(p))
                 .fold(None::<f32>, |acc, v| Some(acc.map_or(v, |a| a.max(v))));
-            out.cpu_temp_c = max_mc.map(|mc| mc / 1000.0);
-        } else if let Some(ref gen_dir) = self.generic_cpu_hwmon
-            && let Some(mc) = read_f32(&gen_dir.join("temp1_input"))
-        {
-            out.cpu_temp_c = Some(mc / 1000.0);
+            out.gpu_temp_c = max_mc.map(|mc| mc / 1000.0);
         }
 
-        if out.cpu_temp_c.is_none() {
-            out.cpu_temp_c = out.soc_die_temp_c;
+        if need_power {
+            if let Some(ref p) = self.sys_power_file
+                && let Some(uw) = read_f32(p)
+            {
+                out.system_power_w = Some(uw / 1_000_000.0);
+            } else if let Some(ref bdir) = self.battery_dir
+                && let Some(uw) = read_f32(&bdir.join("power_now"))
+            {
+                out.system_power_w = Some(uw.abs() / 1_000_000.0);
+            }
         }
+
+        if need_fan && let Some(ref fan) = self.fan_file {
+            out.fan_rpm = read_u32(fan);
+        }
+
+        out
+    }
+
+    pub fn read(&self) -> HardwareSensors {
+        let mut out = HardwareSensors::default();
+
+        let (soc, cpu) = self.read_cpu_temp();
+        out.soc_die_temp_c = soc;
+        out.cpu_temp_c = cpu;
 
         if !self.gpu_temp_files.is_empty() {
             let max_mc = self
@@ -205,56 +314,11 @@ impl SensorPaths {
             out.fan_rpm = read_u32(fan);
         }
 
-        if let Some(ref bdir) = self.battery_dir {
-            let capacity_pct = read_u32(&bdir.join("capacity")).unwrap_or(0);
-            let status = read_trimmed(&bdir.join("status")).unwrap_or_else(|| "Unknown".into());
-            let cycle_count = read_u32(&bdir.join("cycle_count"));
-            let voltage_v = read_f32(&bdir.join("voltage_now")).map(|v| v / 1_000_000.0);
-            let energy_now_wh = read_f32(&bdir.join("energy_now"))
-                .map(|v| v / 1_000_000.0)
-                .or_else(|| {
-                    let charge_ah = read_f32(&bdir.join("charge_now"))? / 1_000_000.0;
-                    Some(charge_ah * voltage_v?)
-                });
-            let energy_full_wh = read_f32(&bdir.join("energy_full"))
-                .map(|v| v / 1_000_000.0)
-                .or_else(|| {
-                    let charge_ah = read_f32(&bdir.join("charge_full"))? / 1_000_000.0;
-                    Some(charge_ah * voltage_v?)
-                });
-            let energy_design_wh =
-                read_f32(&bdir.join("energy_full_design")).map(|v| v / 1_000_000.0);
-            let health_pct = match (energy_full_wh, energy_design_wh) {
-                (Some(f), Some(d)) if d > 0.0 => Some((f / d) * 100.0),
-                _ => match (
-                    read_f32(&bdir.join("charge_full")),
-                    read_f32(&bdir.join("charge_full_design")),
-                ) {
-                    (Some(f), Some(d)) if d > 0.0 => Some((f / d) * 100.0),
-                    _ => None,
-                },
-            };
-            let power_w = read_f32(&bdir.join("power_now")).map(|v| v.abs() / 1_000_000.0);
-            let temp_c = read_f32(&bdir.join("temp")).map(|v| v / 10.0);
-            let charge_limit_pct = read_u32(&bdir.join("charge_control_end_threshold"));
-
-            if out.system_power_w.is_none() {
-                out.system_power_w = power_w;
-            }
-
-            out.battery = Some(BatteryTelemetry {
-                capacity_pct,
-                status,
-                health_pct,
-                energy_now_wh,
-                energy_full_wh,
-                energy_design_wh,
-                cycle_count,
-                power_w,
-                voltage_v,
-                temp_c,
-                charge_limit_pct,
-            });
+        out.battery = self.read_battery();
+        if out.system_power_w.is_none()
+            && let Some(ref b) = out.battery
+        {
+            out.system_power_w = b.power_w;
         }
 
         if let Some(ref als) = self.als_dir {

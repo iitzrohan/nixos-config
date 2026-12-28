@@ -2,6 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    thread,
     time::Duration,
 };
 
@@ -11,7 +12,7 @@ use cosmic::{
     applet,
     iced::{
         Alignment, Color, Event, Font, Length, Pixels, Point, Rectangle, Size, Subscription,
-        alignment, font::Weight, mouse, window,
+        alignment, font::Weight, mouse, stream, window,
     },
     surface, theme,
     widget::{self, button, canvas, column, row, slider, space, text},
@@ -23,6 +24,7 @@ use cosmic_applet_aurora::{
     },
     sensors::{BatteryTelemetry, SensorPaths},
 };
+use futures::{SinkExt, StreamExt};
 
 const APP_ID: &str = "io.github.aurora.BatteryApplet";
 
@@ -178,6 +180,100 @@ fn query_power_profiles() -> (String, Vec<String>) {
         return (String::new(), Vec::new());
     }
     parse_power_profiles(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn map_platform_profile(raw: &str) -> Option<&'static str> {
+    match raw.trim() {
+        "low-power" | "quiet" => Some("power-saver"),
+        "balanced" | "balanced-performance" => Some("balanced"),
+        "performance" => Some("performance"),
+        _ => None,
+    }
+}
+
+fn discover_platform_profile_path() -> Option<PathBuf> {
+    let primary = PathBuf::from("/sys/class/platform-profile/platform-profile-0/profile");
+    if primary.is_file() {
+        return Some(primary);
+    }
+    if let Ok(entries) = fs::read_dir("/sys/class/platform-profile") {
+        for entry in entries.flatten() {
+            let p = entry.path().join("profile");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let acpi = PathBuf::from("/sys/firmware/acpi/platform_profile");
+    if acpi.is_file() {
+        return Some(acpi);
+    }
+    None
+}
+
+fn read_platform_profile_fast(path: Option<&Path>) -> Option<&'static str> {
+    let raw = fs::read_to_string(path?).ok()?;
+    map_platform_profile(&raw)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BadgeState {
+    pct: u32,
+    charging: bool,
+    low_power: bool,
+}
+
+/// Zero-fork, zero-idle-redraw top-bar badge watcher:
+/// reads ONLY `capacity`, `status`, and kernel `platform-profile` every 5 s and emits
+/// a UI message ONLY when the visible badge state actually changes (0 GPU redraws &
+/// 0 `cosmic-panel` wakeups when idle).
+fn battery_badge_subscription() -> Subscription<BadgeState> {
+    Subscription::run(|| {
+        stream::channel(
+            8,
+            |mut output: futures::channel::mpsc::Sender<BadgeState>| async move {
+                let (mut tx, mut rx) = futures::channel::mpsc::channel::<BadgeState>(8);
+
+                thread::spawn(move || {
+                    let paths = SensorPaths::discover();
+                    if paths.battery_dir.is_none() {
+                        return;
+                    }
+                    let profile_path = discover_platform_profile_path();
+                    let read_state = || -> Option<BadgeState> {
+                        let (pct, charging) = paths.read_battery_badge()?;
+                        let low_power =
+                            read_platform_profile_fast(profile_path.as_deref()) == Some("power-saver");
+                        Some(BadgeState {
+                            pct,
+                            charging,
+                            low_power,
+                        })
+                    };
+
+                    let mut last = read_state();
+                    loop {
+                        thread::sleep(Duration::from_secs(5));
+                        let Some(cur) = read_state() else {
+                            continue;
+                        };
+                        if last != Some(cur) {
+                            last = Some(cur);
+                            if futures::executor::block_on(tx.send(cur)).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                });
+
+                while let Some(state) = rx.next().await {
+                    if output.send(state).await.is_err() {
+                        break;
+                    }
+                }
+            },
+        )
+    })
 }
 
 fn profile_label(key: &str) -> &'static str {
@@ -432,12 +528,12 @@ struct BatteryApplet {
     kbd_pct: u32,
     power_profile: String,
     power_profiles: Vec<String>,
-    tick_count: u64,
 }
 
 #[derive(Debug, Clone)]
 enum Message {
-    Tick,
+    BadgeChanged(BadgeState),
+    PopupTick,
     Size(Size),
     TogglePopup,
     PopupClosed(window::Id),
@@ -448,20 +544,17 @@ enum Message {
 }
 
 impl BatteryApplet {
-    fn refresh(&mut self, query_profiles: bool) {
-        let sensors = self.sensor_paths.read();
-        self.battery = sensors.battery;
+    fn refresh_popup(&mut self) {
+        self.battery = self.sensor_paths.read_battery();
         if let Some(ref bl) = self.display_bl {
             self.display_pct = bl.read_pct();
         }
         if let Some(ref kbd) = self.kbd_bl {
             self.kbd_pct = kbd.read_pct();
         }
-        if query_profiles {
-            let (active, list) = query_power_profiles();
-            self.power_profile = active;
-            self.power_profiles = list;
-        }
+        let (active, list) = query_power_profiles();
+        self.power_profile = active;
+        self.power_profiles = list;
     }
 }
 
@@ -496,20 +589,14 @@ impl cosmic::Application for BatteryApplet {
             kbd_pct: 0,
             power_profile: String::new(),
             power_profiles: Vec::new(),
-            tick_count: 0,
         };
-        app.refresh(true);
+        app.refresh_popup();
         (app, Task::none())
     }
 
     fn subscription(&self) -> Subscription<Self::Message> {
-        let interval = if self.popup.is_some() {
-            Duration::from_secs(2)
-        } else {
-            Duration::from_secs(5)
-        };
-        Subscription::batch([
-            cosmic::iced::time::every(interval).map(|_| Message::Tick),
+        let mut subs = vec![
+            battery_badge_subscription().map(Message::BadgeChanged),
             cosmic::iced::event::listen_with(|event, _status, id| {
                 if let Event::Window(
                     window::Event::Resized(size) | window::Event::Opened { position: _, size },
@@ -521,7 +608,13 @@ impl cosmic::Application for BatteryApplet {
                     None
                 }
             }),
-        ])
+        ];
+        if self.popup.is_some() {
+            subs.push(
+                cosmic::iced::time::every(Duration::from_secs(2)).map(|_| Message::PopupTick),
+            );
+        }
+        Subscription::batch(subs)
     }
 
     fn style(&self) -> Option<cosmic::iced::theme::Style> {
@@ -535,11 +628,29 @@ impl cosmic::Application for BatteryApplet {
     fn update(&mut self, message: Self::Message) -> Task<Self::Message> {
         match message {
             Message::Size(size) => self.size = size,
-            Message::Tick => {
-                self.tick_count = self.tick_count.wrapping_add(1);
-                // Battery sysfs reads are zero-fork; poll powerprofilesctl only every ~15s when closed.
-                let poll_profiles = self.popup.is_some() || self.tick_count % 3 == 0;
-                self.refresh(poll_profiles);
+            Message::BadgeChanged(state) => {
+                if let Some(ref mut b) = self.battery {
+                    b.capacity_pct = state.pct;
+                    b.status = if state.charging {
+                        "Charging".into()
+                    } else if b.status.eq_ignore_ascii_case("Charging") {
+                        "Discharging".into()
+                    } else {
+                        b.status.clone()
+                    };
+                } else {
+                    self.battery = self.sensor_paths.read_battery();
+                }
+                if state.low_power {
+                    self.power_profile = "power-saver".into();
+                } else if self.power_profile == "power-saver" {
+                    self.power_profile = "balanced".into();
+                }
+            }
+            Message::PopupTick => {
+                if self.popup.is_some() {
+                    self.refresh_popup();
+                }
             }
             Message::TogglePopup => {
                 if let Some(id) = self.popup.take() {
@@ -547,7 +658,7 @@ impl cosmic::Application for BatteryApplet {
                         surface::action::destroy_popup(id),
                     ));
                 }
-                self.refresh(true);
+                self.refresh_popup();
                 let new_id = window::Id::unique();
                 self.popup = Some(new_id);
                 return cosmic::task::message(cosmic::Action::Surface(
@@ -911,6 +1022,15 @@ mod tests {
         let (active, list) = parse_power_profiles(sample);
         assert_eq!(active, "balanced");
         assert_eq!(list, vec!["power-saver", "balanced"]);
+    }
+
+    #[test]
+    fn maps_kernel_platform_profiles() {
+        assert_eq!(map_platform_profile("low-power\n"), Some("power-saver"));
+        assert_eq!(map_platform_profile("quiet"), Some("power-saver"));
+        assert_eq!(map_platform_profile("balanced\n"), Some("balanced"));
+        assert_eq!(map_platform_profile("performance"), Some("performance"));
+        assert_eq!(map_platform_profile("unknown"), None);
     }
 
     #[test]
