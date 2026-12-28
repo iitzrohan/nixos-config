@@ -113,10 +113,19 @@ in
           };
         };
 
-        # Wire SSH_AUTH_SOCK & OpenSSH IdentityAgent to Bitwarden's Touch ID SSH agent.
+        # Wire SSH_AUTH_SOCK & OpenSSH IdentityAgent to Bitwarden's Touch ID SSH agent,
+        # and multiplex Git forge connections for 10m (faster git fetch/push + fewer agent
+        # hits, while leaving custom port-forwarding tunnels like `LocalForward` untouched).
         programs.ssh.extraConfig = lib.mkIf bw.sshAgent ''
+          Host github.com gitlab.com codeberg.org
+            ControlMaster auto
+            ControlPath ~/.ssh/cm-%C
+            ControlPersist 10m
+
           Host *
             IdentityAgent ~/.bitwarden-ssh-agent.sock
+            ServerAliveInterval 60
+            ServerAliveCountMax 3
         '';
 
         programs.bash.interactiveShellInit = lib.mkIf bw.sshAgent ''
@@ -130,6 +139,7 @@ in
             # Remove Bitwarden's self-generated autostart entry (which pins an old /nix/store path)
             lib.optional bw.autostart "r %h/.config/autostart/bitwarden.desktop - - - -"
             ++ lib.optionals bw.sshAgent [
+              "d %h/.ssh 0700 - - -"
               "d %h/.config/environment.d 0755 - - -"
               "L+ %h/.config/environment.d/60-bitwarden-ssh.conf - - - - ${bitwardenEnvConf}"
             ];

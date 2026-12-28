@@ -1,5 +1,5 @@
 # Official Google Chrome (native aarch64-linux & x86_64-linux, zero Qt).
-# Tuned for macOS-grade Wayland ergonomics: HiDPI, VA-API hardware decode,
+# Tuned for macOS-grade Wayland ergonomics: HiDPI, VA-API hardware decode/encode,
 # 2-finger touchpad swipe back/forward, GTK4 dark theme sync, GNOME Keyring integration,
 # Widevine DRM, and Bluetooth caBLE hybrid QR passkeys (iPhone iCloud & Android).
 {
@@ -15,7 +15,7 @@ let
     commandLineArgs = lib.concatStringsSep " " [
       "--ozone-platform-hint=auto"
       "--ozone-platform=wayland"
-      "--enable-features=TouchpadOverscrollHistoryNavigation,AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,WaylandWindowDecorations"
+      "--enable-features=TouchpadOverscrollHistoryNavigation,AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,AcceleratedVideoEncoder,WaylandWindowDecorations"
       "--enable-gpu-rasterization"
       "--enable-zero-copy"
       "--ignore-gpu-blocklist"
