@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Aurora Control Center
+Comment=Apple Silicon M5 Hardware, Display, Power & Connect Hub for COSMIC Panel
+Type=Application
+Exec=cosmic-applet-aurora
+Icon=computer-laptop-symbolic
+Terminal=false
+Categories=Settings;System;
+NoDisplay=true
+X-CosmicApplet=true
+X-CosmicShrinkable=true
+X-CosmicHoverPopup=Auto
+X-OverflowPriority=10

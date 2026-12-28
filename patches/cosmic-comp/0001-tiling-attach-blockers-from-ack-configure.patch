@@ -1,0 +1,160 @@
+From 2b5c481f8bd4ad8d6b9cce6a8c2e6837204a544d Mon Sep 17 00:00:00 2001
+From: Peter Krull <31969909+peterkrull@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:04:44 +0100
+Subject: [PATCH] tiling: attach tiling blockers from ack_configure
+
+* tiling: defer resize blockers until the matching configure is acknowledged
+
+Keep commits for the previous configure flowing so frame-paced clients can draw and acknowledge a tiled resize without waiting for the transaction timeout. Attach the shared blocker from the pre-commit hook once the surface acknowledges the target serial. Store pending blockers weakly to avoid retaining surface reference cycles.
+
+* use XdgShellHandler::ack_configure instead of pre-commit hook
+
+* Remove unnecessary lifetime annotation
+
+---------
+
+Co-authored-by: expl0r3rgu1 <salvaddimando@gmail.com>
+---
+ src/shell/layout/tiling/blocker.rs    | 12 ++++++++++--
+ src/shell/layout/tiling/mod.rs        | 26 +++++++++++++++----------
+ src/wayland/handlers/xdg_shell/mod.rs | 28 +++++++++++++++++++++++----
+ 3 files changed, 50 insertions(+), 16 deletions(-)
+
+diff --git a/src/shell/layout/tiling/blocker.rs b/src/shell/layout/tiling/blocker.rs
+index ccf9473816..715779a249 100644
+--- a/src/shell/layout/tiling/blocker.rs
++++ b/src/shell/layout/tiling/blocker.rs
+@@ -1,6 +1,8 @@
+ use crate::shell::element::CosmicSurface;
+ use smithay::{
+-    reexports::wayland_server::{Client, Resource, backend::ClientId},
++    reexports::wayland_server::{
++        Client, Resource, backend::ClientId, protocol::wl_surface::WlSurface,
++    },
+     utils::{IsAlive, Serial},
+     wayland::{
+         compositor::{Blocker, BlockerState},
+@@ -14,7 +16,7 @@ use std::{
+ 
+ #[derive(Debug, Clone)]
+ pub struct TilingBlocker {
+-    pub necessary_acks: Vec<(CosmicSurface, Serial)>,
++    necessary_acks: Vec<(CosmicSurface, Serial)>,
+     start: Instant,
+ }
+ 
+@@ -36,6 +38,12 @@ impl TilingBlocker {
+         }
+     }
+ 
++    pub fn waits_for(&self, surface: &WlSurface, acked: Serial) -> bool {
++        self.necessary_acks
++            .iter()
++            .any(|(surf, serial)| surf == surface && *serial <= acked)
++    }
++
+     pub fn is_ready(&self) -> bool {
+         Instant::now().duration_since(self.start) >= Duration::from_millis(300)
+             || self
+diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
+index 71586837d3..09ed7f1e85 100644
+--- a/src/shell/layout/tiling/mod.rs
++++ b/src/shell/layout/tiling/mod.rs
+@@ -62,9 +62,9 @@ use smithay::{
+     desktop::{PopupKind, WindowSurfaceType, layer_map_for_output, space::SpaceElement},
+     input::Seat,
+     output::Output,
+-    reexports::wayland_server::Client,
+-    utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale, Size},
+-    wayland::{compositor::add_blocker, seat::WaylandFocus},
++    reexports::wayland_server::{Client, protocol::wl_surface::WlSurface},
++    utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale, Serial, Size},
++    wayland::seat::WaylandFocus,
+ };
+ use std::{
+     collections::{HashMap, VecDeque},
+@@ -2347,6 +2347,18 @@ impl TilingLayout {
+         }
+     }
+ 
++    pub fn blockers_for(
++        &self,
++        surface: &WlSurface,
++        acked: Serial,
++    ) -> impl Iterator<Item = &TilingBlocker> {
++        self.queue
++            .trees
++            .iter()
++            .filter_map(|(_, _, blocker)| blocker.as_ref())
++            .filter(move |blocker| blocker.waits_for(surface, acked))
++    }
++
+     pub fn animations_going(&self) -> bool {
+         self.queue.animation_start.is_some()
+     }
+@@ -3123,13 +3135,7 @@ impl TilingLayout {
+             }
+ 
+             if !configures.is_empty() {
+-                let blocker = TilingBlocker::new(configures);
+-                for (surface, _) in &blocker.necessary_acks {
+-                    if let Some(surface) = surface.wl_surface() {
+-                        add_blocker(&surface, blocker.clone());
+-                    }
+-                }
+-                return Some(blocker);
++                return Some(TilingBlocker::new(configures));
+             }
+         }
+ 
+diff --git a/src/wayland/handlers/xdg_shell/mod.rs b/src/wayland/handlers/xdg_shell/mod.rs
+index 186306d91d..53ba5a67e5 100644
+--- a/src/wayland/handlers/xdg_shell/mod.rs
++++ b/src/wayland/handlers/xdg_shell/mod.rs
+@@ -18,15 +18,15 @@ use smithay::{
+     output::Output,
+     reexports::{
+         wayland_protocols::xdg::shell::server::xdg_toplevel,
+-        wayland_server::protocol::{wl_output::WlOutput, wl_seat::WlSeat},
++        wayland_server::protocol::{wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface},
+     },
+     utils::{Logical, Point, Serial},
+     wayland::{
+-        compositor::with_states,
++        compositor::{add_blocker, with_states},
+         seat::WaylandFocus,
+         shell::xdg::{
+-            PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
+-            XdgShellState,
++            Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
++            XdgShellHandler, XdgShellState,
+             dialog::{ToplevelDialogHint, XdgDialogHandler},
+         },
+     },
+@@ -46,6 +46,26 @@ impl XdgShellHandler for State {
+         &mut self.common.xdg_shell_state
+     }
+ 
++    fn ack_configure(&mut self, surface: WlSurface, configure: Configure) {
++        let Configure::Toplevel(configure) = configure else {
++            return;
++        };
++
++        let blockers = self
++            .common
++            .shell
++            .read()
++            .workspaces
++            .spaces()
++            .flat_map(|w| w.tiling_layer.blockers_for(&surface, configure.serial))
++            .cloned()
++            .collect::<Vec<_>>();
++
++        for blocker in blockers {
++            add_blocker(&surface, blocker);
++        }
++    }
++
+     fn new_toplevel(&mut self, surface: ToplevelSurface) {
+         let mut shell = self.common.shell.write();
+         let seat = shell.seats.last_active().clone();

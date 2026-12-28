@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Aurora System Monitor
+Comment=Apple Silicon M5 & Linux live hardware telemetry monitor for COSMIC Panel
+Type=Application
+Exec=cosmic-applet-sysmon
+Icon=utilities-system-monitor-symbolic
+Terminal=false
+Categories=System;Monitor;
+NoDisplay=true
+X-CosmicApplet=true
+X-CosmicHoverPopup=Auto

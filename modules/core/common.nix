@@ -10,6 +10,7 @@ let
   hw = config.my.hardware;
   hasFlatpak = config.my.flatpak.enable;
   hasNoctalia = config.my.desktop.niriNoctalia.enable;
+  hasCosmic = config.my.desktop.cosmic.enable;
 
   # Strip enlightenment.efl from fastfetch-unwrapped on Aurora so Aurora's
   # Mesa/libinput overlay never triggers a local EFL compilation.
@@ -133,7 +134,7 @@ let
       if [ -r "$HOME/.local/state/aurora-controls/lid_mode" ]; then
         printf "  Lid Mode   : %s\n" "$(cat "$HOME/.local/state/aurora-controls/lid_mode")"
       elif [ -d /sys/class/power_supply/macsmc-battery ]; then
-        printf "  Lid Mode   : caffeine (default)\n"
+        printf "  Lid Mode   : ${if hasCosmic then "suspend (default)" else "caffeine (default)"}\n"
       fi
       printf "  SSH Agent  : %s\n" "''${SSH_AUTH_SOCK:-unset}"
       if command -v tailscale >/dev/null 2>&1; then
@@ -142,7 +143,7 @@ let
       fi
       echo ""
       echo "=== Services ==="
-      for u in noctalia aurora-display-light aurora-ambient noctalia-caffeine-lid bitwarden; do
+      for u in noctalia cosmic-session aurora-display-light aurora-ambient aurora-lid-guard noctalia-caffeine-lid niri-urgent-notify bitwarden; do
         if systemctl --user list-unit-files "$u.service" 2>/dev/null | grep -q "$u.service"; then
           printf "  user/%-24s %s\n" "$u" "$(systemctl --user is-active "$u.service" 2>/dev/null || true)"
         fi
@@ -150,11 +151,38 @@ let
       if command -v valent >/dev/null 2>&1; then
         printf "  user/%-24s %s\n" "valent (xdg-autostart)" "$(systemctl --user is-active app-ca.andyholmes.Valent-autostart@autostart.service 2>/dev/null || true)"
       fi
-      for s in aurora-fido tailscaled avahi-daemon usbmuxd power-profiles-daemon automatic-timezoned; do
+      for s in aurora-fido cosmic-greeter-daemon tailscaled avahi-daemon usbmuxd power-profiles-daemon automatic-timezoned; do
         if systemctl list-unit-files "$s.service" 2>/dev/null | grep -q "$s.service"; then
           printf "  sys/%-25s %s\n" "$s" "$(systemctl is-active "$s.service" 2>/dev/null || true)"
         fi
       done
+    '';
+  };
+
+  # Standard context-aware privilege elevation used by `ujust`:
+  # - Real interactive terminal (cosmic-term, SSH, Linux TTY): inline `sudo` (Touch ID + password).
+  # - GUI / non-terminal / agent runner (`! -t 0` or `TERM=dumb`) inside a graphical session:
+  #   freedesktop Polkit `pkexec --disable-internal-agent` -> native desktop Auth dialog
+  #   (Touch ID + Password + Cancel, with no 25s systemd PID 1 timeout).
+  elevateScript = pkgs.writeShellApplication {
+    name = "nixos-elevate";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = ''
+      if [ "$#" -lt 1 ]; then
+        echo "Usage: nixos-elevate <command> [args...]" >&2
+        exit 2
+      fi
+      if [ -t 0 ] && [ -n "''${TERM:-}" ] && [ "''${TERM}" != "dumb" ]; then
+        exec /run/wrappers/bin/sudo "$@"
+      elif [ -n "''${WAYLAND_DISPLAY:-}''${DISPLAY:-}" ] && [ -x /run/wrappers/bin/pkexec ]; then
+        cmd="$(command -v "$1")"
+        shift
+        exec /run/wrappers/bin/pkexec --disable-internal-agent \
+          /run/current-system/sw/bin/env PATH=/run/wrappers/bin:/run/current-system/sw/bin \
+          "$cmd" "$@"
+      else
+        exec /run/wrappers/bin/sudo "$@"
+      fi
     '';
   };
 
@@ -171,11 +199,11 @@ let
 
       # Test local config changes without touching the bootloader
       test:
-          sudo nixos-rebuild test --flake ${flakeDir}#${hostName}
+          ${elevateScript}/bin/nixos-elevate nixos-rebuild test --flake ${flakeDir}#${hostName}
 
       # Build and activate local config changes permanently
       switch:
-          sudo nixos-rebuild switch --flake ${flakeDir}#${hostName}
+          ${elevateScript}/bin/nixos-elevate nixos-rebuild switch --flake ${flakeDir}#${hostName}
           systemd-tmpfiles --user --create
     ''
     + lib.optionalString hasNoctalia (
@@ -184,9 +212,13 @@ let
     )
     + ''
 
+      # Stage local config changes for the next reboot without disrupting the live session
+      boot:
+          ${elevateScript}/bin/nixos-elevate nixos-rebuild boot --flake ${flakeDir}#${hostName}
+
       # Roll back to the previous NixOS generation
       rollback:
-          sudo nixos-rebuild switch --rollback
+          ${elevateScript}/bin/nixos-elevate nixos-rebuild switch --rollback
 
       # First-time interactive machine setup (Touch ID, Tailscale, gh, Atuin)
       onboard:
@@ -219,21 +251,27 @@ let
       displays:
           niri msg outputs
     ''
+    + lib.optionalString hasCosmic ''
+
+      # List connected monitors, modes, scales, and VRR status
+      displays:
+          cosmic-randr list
+    ''
     + (
       if isAurora then
         ''
 
           # Update Aurora NixOS (verified channel-testing + Stage 2)${lib.optionalString hasFlatpak " and Flatpak apps"}
           update:
-              sudo aurora-update
+              ${elevateScript}/bin/nixos-elevate aurora-update
         ''
         + lib.optionalString hasFlatpak "    flatpak update -y\n"
         + ''
 
           # Set macOS as the one-time boot target for the next reboot
           boot-macos:
-              sudo aurora-bless --set-boot-macos --next --yes
-              sudo aurora-bless --get-boot --next
+              ${elevateScript}/bin/nixos-elevate aurora-bless --set-boot-macos --next --yes
+              ${elevateScript}/bin/nixos-elevate aurora-bless --get-boot --next
 
           # Quick Apple Silicon hardware & power check
           check-hw:
@@ -256,7 +294,7 @@ let
           # Update flake inputs and rebuild NixOS${lib.optionalString hasFlatpak " + Flatpak apps"}
           update:
               nix flake update --flake ${flakeDir}
-              sudo nixos-rebuild switch --flake ${flakeDir}#${hostName}
+              ${elevateScript}/bin/nixos-elevate nixos-rebuild switch --flake ${flakeDir}#${hostName}
         ''
         + lib.optionalString hasFlatpak "    flatpak update -y\n"
     )
@@ -310,6 +348,12 @@ in
     "flakes"
   ];
 
+  # Keep desktop audio, media playback, and UI animations completely smooth even during
+  # heavy local Nix builds by yielding nix-daemon CPU and NVMe I/O to interactive apps.
+  nix.daemonCPUSchedPolicy = lib.mkDefault "batch";
+  nix.daemonIOSchedClass = lib.mkDefault "idle";
+  systemd.services.nix-daemon.serviceConfig.Nice = lib.mkDefault 15;
+
   # Prevent Git `dubious ownership` warnings when sudo nixos-rebuild / aurora-update
   # evaluates a user-owned local Git flake repository.
   programs.git = {
@@ -330,6 +374,7 @@ in
       adwaita-fonts
       noto-fonts
       noto-fonts-color-emoji
+      nerd-fonts.symbols-only
     ];
     fontconfig.defaultFonts = {
       sansSerif = [

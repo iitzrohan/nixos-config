@@ -1,0 +1,97 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index f88cf75..5627fff 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -207,11 +207,12 @@ pub fn run(hooks: crate::hooks::Hooks) -> Result<(), Box<dyn Error>> {
+ 
+         // trigger routines
+         let clients = state.common.shell.write().update_animations();
+-        {
++        if !clients.is_empty() {
+             let dh = state.common.display_handle.clone();
+             for client in clients.values() {
+                 client_compositor_state(client).blocker_cleared(state, &dh);
+             }
++            let _ = state.common.shell.write().update_animations();
+         }
+ 
+         refresh(state);
+diff --git a/src/shell/layout/tiling/blocker.rs b/src/shell/layout/tiling/blocker.rs
+index 715779a..8fe22ff 100644
+--- a/src/shell/layout/tiling/blocker.rs
++++ b/src/shell/layout/tiling/blocker.rs
+@@ -44,6 +44,10 @@ impl TilingBlocker {
+             .any(|(surf, serial)| surf == surface && *serial <= acked)
+     }
+ 
++    pub fn contains(&self, surface: &WlSurface) -> bool {
++        self.necessary_acks.iter().any(|(surf, _)| surf == surface)
++    }
++
+     pub fn is_ready(&self) -> bool {
+         Instant::now().duration_since(self.start) >= Duration::from_millis(300)
+             || self
+diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
+index 7bf9664..d016727 100644
+--- a/src/shell/layout/tiling/mod.rs
++++ b/src/shell/layout/tiling/mod.rs
+@@ -2359,6 +2359,15 @@ impl TilingLayout {
+             .filter(move |blocker| blocker.waits_for(surface, acked))
+     }
+ 
++    pub fn has_pending_blocker(&self, surface: &WlSurface) -> bool {
++        self.queue
++            .trees
++            .iter()
++            .skip(1)
++            .filter_map(|(_, _, blocker)| blocker.as_ref())
++            .any(|blocker| blocker.contains(surface))
++    }
++
+     pub fn animations_going(&self) -> bool {
+         self.queue.animation_start.is_some()
+     }
+diff --git a/src/state.rs b/src/state.rs
+index e88f00c..b6857e0 100644
+--- a/src/state.rs
++++ b/src/state.rs
+@@ -1308,12 +1308,14 @@ impl Common {
+         // NOTE: Keep in sync with surface iteration in `render_input_order_internal`
+ 
+         let time = self.clock.now();
+-        let should_send = |surface: &WlSurface, states: &SurfaceData| {
++        let should_send_inner = |surface: &WlSurface, states: &SurfaceData, allow_unscanned: bool| {
+             // Do the standard primary scanout output check. For pointer surfaces it deduplicates
+             // the frame callbacks across potentially multiple outputs, and for regular windows and
+             // layer-shell surfaces it avoids sending frame callbacks to invisible surfaces.
+             let current_primary_output = surface_primary_scanout_output(surface, states);
+-            if current_primary_output.as_ref() != Some(output) {
++            if current_primary_output.as_ref() != Some(output)
++                && !(allow_unscanned && current_primary_output.is_none())
++            {
+                 return None;
+             }
+ 
+@@ -1345,6 +1347,8 @@ impl Common {
+                 None
+             }
+         };
++        let should_send =
++            |surface: &WlSurface, states: &SurfaceData| should_send_inner(surface, states, false);
+         const THROTTLE: Option<Duration> = Some(Duration::from_millis(995));
+         const SCREENCOPY_THROTTLE: Option<Duration> = Some(Duration::from_nanos(16_666_666));
+ 
+@@ -1427,7 +1431,12 @@ impl Common {
+             active.mapped().for_each(|mapped| {
+                 for (window, _) in mapped.windows() {
+                     let throttle = throttle(&window, window.x11_surface().is_some());
+-                    window.send_frame(output, time, throttle, should_send);
++                    let allow_unscanned = window
++                        .wl_surface()
++                        .is_some_and(|s| active.tiling_layer.has_pending_blocker(&s));
++                    window.send_frame(output, time, throttle, |surface, states| {
++                        should_send_inner(surface, states, allow_unscanned)
++                    });
+                 }
+             });
+ 

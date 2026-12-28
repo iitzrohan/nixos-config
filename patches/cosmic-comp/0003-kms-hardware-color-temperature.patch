@@ -1,0 +1,262 @@
+diff --git a/src/backend/kms/device.rs b/src/backend/kms/device.rs
+index 2eb14d1..218e0e3 100644
+--- a/src/backend/kms/device.rs
++++ b/src/backend/kms/device.rs
+@@ -130,6 +130,7 @@ pub struct InnerDevice {
+ 
+     pub outputs: HashMap<connector::Handle, Output>,
+     pub surfaces: HashMap<crtc::Handle, Surface>,
++    pub ctm_blobs: HashMap<crtc::Handle, u64>,
+     pub gbm: GbmDevice<DrmDeviceFd>,
+ 
+     pub leased_connectors: Vec<(connector::Handle, crtc::Handle)>,
+@@ -493,6 +494,18 @@ impl State {
+                             if let Some(crtc) = maybe_crtc {
+                                 drm_helpers::clear_gamma(new_device.drm.device(), crtc)
+                                     .with_context(|| "Failed to set property GAMMA_LUT")?;
++                                let mut prev_blob = new_device.inner.ctm_blobs.remove(&crtc);
++                                if let Err(err) = drm_helpers::set_color_temperature(
++                                    new_device.drm.device(),
++                                    crtc,
++                                    self.common.config.color_temperature,
++                                    &mut prev_blob,
++                                ) {
++                                    warn!(?crtc, ?err, "Failed to apply initial color temperature");
++                                }
++                                if let Some(blob) = prev_blob {
++                                    new_device.inner.ctm_blobs.insert(crtc, blob);
++                                }
+ 
+                                 match Surface::new(
+                                     &output,
+@@ -797,6 +810,7 @@ impl Device {
+ 
+                 outputs: HashMap::new(),
+                 surfaces: HashMap::new(),
++                ctm_blobs: HashMap::new(),
+                 gbm,
+ 
+                 leased_connectors: Vec::new(),
+diff --git a/src/backend/kms/drm_helpers.rs b/src/backend/kms/drm_helpers.rs
+index 4e2b2a7..7d26144 100644
+--- a/src/backend/kms/drm_helpers.rs
++++ b/src/backend/kms/drm_helpers.rs
+@@ -348,6 +348,95 @@ pub fn clear_gamma(dev: &impl ControlDevice, crtc: crtc::Handle) -> Result<()> {
+         .map_err(Into::<anyhow::Error>::into)
+ }
+ 
++#[repr(C)]
++struct DrmColorCtm {
++    matrix: [u64; 9],
++}
++
++fn kelvin_to_rgb(kelvin: u32) -> (f64, f64, f64) {
++    if kelvin >= 6500 {
++        return (1.0, 1.0, 1.0);
++    }
++    let k = (kelvin.clamp(1500, 6500) as f64) / 100.0;
++    let r = 1.0_f64;
++    let g_raw = (99.4708025861 * k.ln() - 161.1195681661) / 255.0;
++    let b_raw = if k <= 19.0 {
++        0.0
++    } else {
++        (138.5177312231 * (k - 10.0).ln() - 305.0447927307) / 255.0
++    };
++    // Normalize so 6500K smoothly approaches (1.0, 1.0, 1.0) with no jump.
++    const G_6500: f64 = 0.9965237517;
++    const B_6500: f64 = 0.9805507943;
++    (
++        r,
++        (g_raw / G_6500).clamp(0.0, 1.0),
++        (b_raw / B_6500).clamp(0.0, 1.0),
++    )
++}
++
++fn f64_to_s31_32(v: f64) -> u64 {
++    (v.clamp(0.0, 1.0) * ((1u64 << 32) as f64)).round() as u64
++}
++
++pub fn set_color_temperature(
++    dev: &impl ControlDevice,
++    crtc: crtc::Handle,
++    kelvin: u32,
++    prev_blob: &mut Option<u64>,
++) -> Result<()> {
++    let prop = match get_prop(dev, crtc, "CTM") {
++        Ok(prop) => prop,
++        Err(_) => {
++            debug!("{:?} Crtc {:?} has no CTM", dev.dev_path(), crtc);
++            return Ok(());
++        }
++    };
++
++    if kelvin >= 6500 {
++        dev.set_property(crtc, prop, property::Value::Blob(0u64).into())
++            .map_err(Into::<anyhow::Error>::into)?;
++        if let Some(old) = prev_blob.take() {
++            let _ = dev.destroy_property_blob(old);
++        }
++        return Ok(());
++    }
++
++    let (r, g, b) = kelvin_to_rgb(kelvin);
++    let ctm = DrmColorCtm {
++        matrix: [
++            f64_to_s31_32(r),
++            0,
++            0,
++            0,
++            f64_to_s31_32(g),
++            0,
++            0,
++            0,
++            f64_to_s31_32(b),
++        ],
++    };
++
++    let blob = dev
++        .create_property_blob(&ctm)
++        .map_err(Into::<anyhow::Error>::into)?;
++    let blob_id = match blob {
++        property::Value::Blob(id) => id,
++        _ => anyhow::bail!("Unexpected property value for CTM blob"),
++    };
++
++    if let Err(err) = dev.set_property(crtc, prop, blob.into()) {
++        let _ = dev.destroy_property_blob(blob_id);
++        return Err(err.into());
++    }
++
++    if let Some(old) = prev_blob.replace(blob_id) {
++        let _ = dev.destroy_property_blob(old);
++    }
++
++    Ok(())
++}
++
+ pub fn panel_orientation(dev: &impl ControlDevice, conn: connector::Handle) -> Result<Transform> {
+     let (val_type, val) = get_property_val(dev, conn, "panel orientation")?;
+     match val_type.convert_value(val) {
+diff --git a/src/backend/kms/mod.rs b/src/backend/kms/mod.rs
+index df06dd6..73895b6 100644
+--- a/src/backend/kms/mod.rs
++++ b/src/backend/kms/mod.rs
+@@ -506,6 +506,8 @@ impl State {
+ 
+             OutputPowerState::refresh(state);
+             state.common.refresh();
++            let color_temp = state.common.config.color_temperature;
++            let _ = state.backend.update_color_temperature(color_temp);
+         });
+         loop_signal.wakeup();
+     }
+@@ -816,6 +818,30 @@ impl KmsState {
+         Ok(())
+     }
+ 
++    pub fn update_color_temperature(&mut self, kelvin: u32) -> Result<()> {
++        for device in self.drm_devices.values_mut() {
++            let crtcs: Vec<crtc::Handle> = device.inner.surfaces.keys().copied().collect();
++            for crtc in crtcs {
++                let mut prev_blob = device.inner.ctm_blobs.remove(&crtc);
++                if let Err(err) = drm_helpers::set_color_temperature(
++                    device.drm.device(),
++                    crtc,
++                    kelvin,
++                    &mut prev_blob,
++                ) {
++                    warn!(?crtc, ?err, "Failed to set hardware color temperature");
++                }
++                if let Some(blob) = prev_blob {
++                    device.inner.ctm_blobs.insert(crtc, blob);
++                }
++                if let Some(surface) = device.inner.surfaces.get_mut(&crtc) {
++                    surface.schedule_render();
++                }
++            }
++        }
++        Ok(())
++    }
++
+     fn clear_used_devices(&mut self) -> Result<()> {
+         let primary_node = self.primary_node.read().unwrap();
+         let empty_devices = HashSet::new();
+diff --git a/src/config/mod.rs b/src/config/mod.rs
+index 4d47576..f7f636c 100644
+--- a/src/config/mod.rs
++++ b/src/config/mod.rs
+@@ -74,6 +74,8 @@ pub struct Config {
+     pub tiling_exceptions: Vec<ApplicationException>,
+     /// System actions from `com.system76.CosmicSettings.Shortcuts`
+     pub system_actions: BTreeMap<shortcuts::action::System, String>,
++    /// Hardware display color temperature in Kelvin (1500..=6500, 6500 = neutral)
++    pub color_temperature: u32,
+ }
+ 
+ #[derive(Debug)]
+@@ -330,6 +332,11 @@ impl Config {
+             ),
+         };
+ 
++        let color_temperature = config
++            .get::<u32>("color_temperature")
++            .unwrap_or(6500)
++            .clamp(1500, 6500);
++
+         let _ = loop_handle.insert_idle(|state| {
+             let filter_conf = state.common.config.dynamic_conf.screen_filter();
+             state
+@@ -340,6 +347,8 @@ impl Config {
+                 .common
+                 .a11y_state
+                 .set_screen_filter(filter_conf.color_filter);
++            let temp = state.common.config.color_temperature;
++            let _ = state.backend.update_color_temperature(temp);
+         });
+ 
+         Config {
+@@ -350,6 +359,7 @@ impl Config {
+             shortcuts,
+             system_actions,
+             tiling_exceptions,
++            color_temperature,
+         }
+     }
+ 
+@@ -1044,6 +1054,18 @@ fn config_changed(config: cosmic_config::Config, keys: Vec<String>, state: &mut
+                     state.update_decorations();
+                 }
+             }
++            "color_temperature" => {
++                let new = config
++                    .get::<u32>("color_temperature")
++                    .unwrap_or(6500)
++                    .clamp(1500, 6500);
++                if new != state.common.config.color_temperature {
++                    state.common.config.color_temperature = new;
++                    if let Err(err) = state.backend.update_color_temperature(new) {
++                        warn!(?err, "Failed to update display color temperature");
++                    }
++                }
++            }
+             _ => {}
+         }
+     }
+diff --git a/src/state.rs b/src/state.rs
+index b6857e0..6a059d7 100644
+--- a/src/state.rs
++++ b/src/state.rs
+@@ -462,6 +462,13 @@ impl BackendData {
+         }
+     }
+ 
++    pub fn update_color_temperature(&mut self, kelvin: u32) -> anyhow::Result<()> {
++        match self {
++            BackendData::Kms(state) => state.update_color_temperature(kelvin),
++            _ => Ok(()),
++        }
++    }
++
+     pub fn lock(&mut self) -> LockedBackend<'_> {
+         match self {
+             BackendData::Kms(state) => LockedBackend::Kms(state.lock_devices()),

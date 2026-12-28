@@ -11,13 +11,18 @@
       lidSwitchDocked = "ignore";
     };
 
-    desktop.niriNoctalia = {
+    # Pick ONE desktop — switching later automatically cleans up the other on next login:
+    desktop.cosmic = {
       enable = true;
-      notchBar = true;
-      barMode = "smart";
-      dockMode = "smart";
-      hostNiriConfig = ./niri.kdl;
+      notchPanel = true;
     };
+    # Alternative Niri + Noctalia v5 desktop:
+    # desktop.niriNoctalia = {
+    #   enable = true;
+    #   notchBar = true;
+    #   barMode = "smart";
+    #   dockMode = "smart";
+    # };
 
     browsers.chrome.enable = true;
     passkeys.enable = true;

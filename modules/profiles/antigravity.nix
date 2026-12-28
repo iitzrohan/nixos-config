@@ -21,27 +21,45 @@ let
   pinned = pinnedSources.${pkgs.stdenv.hostPlatform.system} or null;
 
   antigravityApp =
-    if pinned == null || lib.versionAtLeast pkgs.antigravity-hub.version targetVersion then
-      pkgs.antigravity-hub
-    else
-      pkgs.antigravity-hub.overrideAttrs (old: {
-        version = targetVersion;
-        src = pkgs.fetchurl {
-          url = "https://storage.googleapis.com/antigravity-public/antigravity-hub/${targetVersion}-${targetBuildId}/${pinned.platform}/Antigravity.tar.gz";
-          inherit (pinned) hash;
-        };
-        # Upstream 2.43.x renamed the main binary inside the tarball to `antigravity-app`.
-        postFixup = ''
-          target=$out/share/antigravity/antigravity-app
-          [ -x "$target" ] || target=$out/share/antigravity/antigravity
-          makeShellWrapper "$target" $out/bin/antigravity \
-            "''${gappsWrapperArgs[@]}" \
-            --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations}}"
-        '';
-        passthru = (old.passthru or { }) // {
-          buildId = targetBuildId;
-        };
-      });
+    let
+      baseApp =
+        if pinned == null || lib.versionAtLeast pkgs.antigravity-hub.version targetVersion then
+          pkgs.antigravity-hub
+        else
+          pkgs.antigravity-hub.overrideAttrs (old: {
+            version = targetVersion;
+            src = pkgs.fetchurl {
+              url = "https://storage.googleapis.com/antigravity-public/antigravity-hub/${targetVersion}-${targetBuildId}/${pinned.platform}/Antigravity.tar.gz";
+              inherit (pinned) hash;
+            };
+            # Upstream 2.43.x renamed the main binary inside the tarball to `antigravity-app`.
+            postFixup = ''
+              target=$out/share/antigravity/antigravity-app
+              [ -x "$target" ] || target=$out/share/antigravity/antigravity
+              makeShellWrapper "$target" $out/bin/antigravity \
+                "''${gappsWrapperArgs[@]}" \
+                --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations}}"
+            '';
+            passthru = (old.passthru or { }) // {
+              buildId = targetBuildId;
+            };
+          });
+    in
+    baseApp.overrideAttrs (old: {
+      # Antigravity 2.43.x sets Wayland app_id from app.asar's desktopName ("antigravity-app"),
+      # while nixpkgs' antigravity-hub.desktop still declares StartupWMClass=antigravity.
+      # Match them so COSMIC Dock / Wayland panels group running windows under the pinned icon.
+      postFixup = (old.postFixup or "") + ''
+        desktop=$out/share/applications/antigravity-hub.desktop
+        if [ -f "$desktop" ] && [ -x "$out/share/antigravity/antigravity-app" ]; then
+          if [ -L "$desktop" ]; then
+            cp --remove-destination "$(readlink -f "$desktop")" "$desktop"
+          fi
+          chmod u+w "$desktop"
+          sed -i 's/^StartupWMClass=antigravity$/StartupWMClass=antigravity-app/' "$desktop"
+        fi
+      '';
+    });
 in
 {
   config = lib.mkIf config.my.antigravity.enable {

@@ -10,6 +10,8 @@
     ./core/aurora-ambient.nix
     ./core/flatpak.nix
     ./desktop/niri-noctalia.nix
+    ./desktop/cosmic.nix
+    ./desktop/switch-cleanup.nix
     ./profiles/chrome.nix
     ./profiles/passkeys.nix
     ./profiles/continuity.nix

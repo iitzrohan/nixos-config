@@ -1,0 +1,15 @@
+[Desktop Entry]
+Name=Clipboard History
+Comment=Native COSMIC clipboard history with search, pinning, and password-manager protection
+Type=Application
+Exec=cosmic-applet-clipboard
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Clipboard;History;Paste;
+NoDisplay=true
+Icon=edit-paste-symbolic
+StartupNotify=false
+X-CosmicApplet=true
+X-CosmicShrinkable=true
+X-CosmicHoverPopup=Auto
+X-OverflowPriority=10

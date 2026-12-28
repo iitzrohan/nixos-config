@@ -9,13 +9,19 @@
       powerKey = "poweroff";
     };
 
-    desktop.niriNoctalia = {
+    # Pick ONE desktop — switching later automatically cleans up the other on next login:
+    desktop.cosmic = {
       enable = true;
-      notchBar = false; # Standard 34px bar with centered clock & top OSDs
-      barMode = "smart";
-      dockMode = "smart";
-      # hostNiriConfig = ./niri.kdl; # Optional monitor mode/scale overrides
+      notchPanel = false; # Desktop monitor: centered clock, compact XS top panel
     };
+    # Alternative Niri + Noctalia v5 desktop:
+    # desktop.niriNoctalia = {
+    #   enable = true;
+    #   notchBar = false;
+    #   barMode = "smart";
+    #   dockMode = "smart";
+    #   # hostNiriConfig = ./niri.kdl; # Optional monitor mode/scale overrides
+    # };
 
     browsers.chrome.enable = true;
     passkeys.enable = true;

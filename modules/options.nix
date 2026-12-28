@@ -135,7 +135,7 @@ in
 
       wallpaper = mkOption {
         type = types.path;
-        default = ../dotfiles/noctalia/wallpapers/obsidian.jpg;
+        default = ../dotfiles/wallpapers/obsidian.jpg;
         description = "Default wallpaper path synced to desktop and Noctalia Greeter.";
       };
 
@@ -143,6 +143,16 @@ in
         type = types.nullOr types.path;
         default = null;
         description = "Optional per-host Niri KDL snippet symlinked to ~/.config/niri/host.kdl.";
+      };
+    };
+
+    desktop.cosmic = {
+      enable = mkEnableOption "Native pure-Rust COSMIC desktop environment (cosmic-comp, cosmic-panel, cosmic-settings, cosmic-greeter; zero Qt, zero GNOME desktop)";
+
+      notchPanel = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Seed a notch-aware COSMIC top panel (empty center applet zone so widgets split cleanly around a display notch).";
       };
     };
 

@@ -10,7 +10,7 @@
   ...
 }:
 let
-  hasDesktop = config.my.desktop.niriNoctalia.enable;
+  hasDesktop = config.my.desktop.niriNoctalia.enable || config.my.desktop.cosmic.enable;
   # Beats Aurora `minimal` profile's `lib.mkDefault` (1000) while letting host files override (100).
   mkWorkstationDefault = lib.mkOverride 900;
 in

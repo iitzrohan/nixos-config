@@ -1,0 +1,15 @@
+[Desktop Entry]
+Name=Battery & Power
+Comment=macOS-style inside-icon battery percentage, power mode, and brightness controls for COSMIC
+Type=Application
+Exec=cosmic-applet-battery
+Terminal=false
+Categories=COSMIC;
+Keywords=COSMIC;Battery;Power;Brightness;Backlight;
+NoDisplay=true
+Icon=battery-good-symbolic
+StartupNotify=false
+X-CosmicApplet=true
+X-CosmicShrinkable=true
+X-CosmicHoverPopup=Auto
+X-OverflowPriority=10

@@ -45,6 +45,7 @@ let
   };
 
   # Clean right-click Taildrop sender (used by COSMIC Files context actions or CLI).
+  # Supports both files (sent directly) and folders (auto-packaged into a clean temp .zip).
   # Sends immediately when one online Tailscale peer exists; opens a compact fzf picker
   # when multiple peers exist, and reports results via desktop notification.
   taildropSendScript = pkgs.writeShellApplication {
@@ -54,6 +55,7 @@ let
       pkgs.jq
       pkgs.libnotify
       pkgs.tailscale
+      pkgs.zip
     ];
     text = ''
       if [ "$#" -eq 0 ]; then
@@ -91,12 +93,32 @@ let
 
       [ -n "$target" ] || exit 0
 
-      if tailscale file cp "$@" "''${target}:"; then
+      tmp_dir=""
+      cleanup() {
+        [ -n "$tmp_dir" ] && rm -rf "$tmp_dir"
+      }
+      trap cleanup EXIT
+
+      send_items=()
+      for item in "$@"; do
+        if [ -d "$item" ]; then
+          [ -n "$tmp_dir" ] || tmp_dir="$(mktemp -d -t taildrop-XXXXXX)"
+          parent="$(dirname "$item")"
+          base="$(basename "$item")"
+          archive="$tmp_dir/''${base}.zip"
+          (cd "$parent" && zip -rq "$archive" "$base")
+          send_items+=("$archive")
+        else
+          send_items+=("$item")
+        fi
+      done
+
+      if tailscale file cp "''${send_items[@]}" "''${target}:"; then
         notify-send -a "Taildrop" -i document-send "Sent via Taildrop" \
-          "Delivered $# item(s) to $target." || true
+          "Delivered ''${#send_items[@]} item(s) to $target." || true
       else
         notify-send -a "Taildrop" -i dialog-error "Taildrop Failed" \
-          "Could not send files to $target." || true
+          "Could not send items to $target." || true
         exit 1
       fi
     '';

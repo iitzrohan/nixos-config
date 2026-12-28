@@ -1,0 +1,39 @@
+[package]
+name = "cosmic-applet-aurora"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0"
+description = "Native COSMIC Apple Silicon M5 System Monitor and Control Center applets"
+
+[[bin]]
+name = "cosmic-applet-sysmon"
+path = "src/bin/cosmic-applet-sysmon.rs"
+
+[[bin]]
+name = "cosmic-applet-aurora"
+path = "src/bin/cosmic-applet-aurora.rs"
+
+[[bin]]
+name = "cosmic-applet-clipboard"
+path = "src/bin/cosmic-applet-clipboard.rs"
+
+[[bin]]
+name = "cosmic-applet-battery"
+path = "src/bin/cosmic-applet-battery.rs"
+
+[profile.release]
+opt-level = 3
+strip = true
+
+[dependencies]
+futures = "0.3"
+libcosmic = { git = "https://github.com/pop-os/libcosmic", default-features = false, features = [
+    "applet",
+] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sysinfo = { version = "0.40", default-features = false, features = [
+    "system",
+    "network",
+    "disk",
+] }

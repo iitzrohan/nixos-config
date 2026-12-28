@@ -110,6 +110,8 @@ in
           "d %h/.config/zed 0755 - - -"
           "d %h/.config/zed/themes 0755 - - -"
           "C %h/.config/zed/settings.json 0644 - - - ${zedSettings}"
+        ]
+        ++ lib.optionals config.my.desktop.niriNoctalia.enable [
           "d %h/.config/noctalia/templates/zed 0755 - - -"
           "L+ %h/.config/noctalia/templates/zed/noctalia.json - - - - ${../../dotfiles/noctalia/templates/zed/noctalia.json}"
         ];

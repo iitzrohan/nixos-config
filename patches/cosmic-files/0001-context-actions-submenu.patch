@@ -1,0 +1,67 @@
+diff --git a/src/context_action.rs b/src/context_action.rs
+index 34dfb6e..0215be0 100644
+--- a/src/context_action.rs
++++ b/src/context_action.rs
+@@ -22,6 +22,7 @@ pub enum ContextActionSelection {
+ #[serde(default)]
+ pub struct ContextActionPreset {
+     pub name: String,
++    pub submenu: Option<String>,
+     pub confirm: bool,
+     pub selection: ContextActionSelection,
+     pub steps: Vec<String>,
+diff --git a/src/menu.rs b/src/menu.rs
+index 5e8a2e8..e6b7fe2 100644
+--- a/src/menu.rs
++++ b/src/menu.rs
+@@ -115,11 +115,45 @@ pub fn context_menu(
+     selected_types.dedup();
+     selected_trash_only = selected_trash_only && selected == 1;
+     let context_action_items = |selected: usize, selected_dir: usize| {
+-        context_actions
+-            .iter()
+-            .enumerate()
+-            .filter(|(_, action)| action.matches_selection(selected, selected_dir))
+-            .map(|(i, action)| menu_item(action.name.clone(), Action::RunContextAction(i)))
++        enum Entry {
++            Item(menu::Item<TabAction, String>),
++            Submenu(String, Vec<menu::Item<TabAction, String>>),
++        }
++
++        let mut entries: Vec<Entry> = Vec::new();
++        let mut submenus: HashMap<&str, usize> = HashMap::new();
++
++        for (i, action) in context_actions.iter().enumerate() {
++            if !action.matches_selection(selected, selected_dir) {
++                continue;
++            }
++            let item = menu_item(action.name.clone(), Action::RunContextAction(i));
++            if let Some(group) = action
++                .submenu
++                .as_deref()
++                .map(str::trim)
++                .filter(|s| !s.is_empty())
++            {
++                if let Some(&idx) = submenus.get(group) {
++                    if let Entry::Submenu(_, ref mut items) = entries[idx] {
++                        items.push(item);
++                    }
++                } else {
++                    let idx = entries.len();
++                    submenus.insert(group, idx);
++                    entries.push(Entry::Submenu(group.to_string(), vec![item]));
++                }
++            } else {
++                entries.push(Entry::Item(item));
++            }
++        }
++
++        entries
++            .into_iter()
++            .map(|entry| match entry {
++                Entry::Item(item) => item,
++                Entry::Submenu(label, items) => menu::Item::Folder(label, items),
++            })
+             .collect::<Vec<_>>()
+     };
+     // Parse the desktop entry if it is the only selection
