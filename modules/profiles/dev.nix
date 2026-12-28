@@ -105,17 +105,23 @@ in
         alias zed='zeditor'
       '';
 
-      systemd.user.tmpfiles.users = lib.genAttrs config.my.users (_: {
-        rules = [
-          "d %h/.config/zed 0755 - - -"
-          "d %h/.config/zed/themes 0755 - - -"
-          "C %h/.config/zed/settings.json 0644 - - - ${zedSettings}"
-        ]
-        ++ lib.optionals config.my.desktop.niriNoctalia.enable [
-          "d %h/.config/noctalia/templates/zed 0755 - - -"
-          "L+ %h/.config/noctalia/templates/zed/noctalia.json - - - - ${../../dotfiles/noctalia/templates/zed/noctalia.json}"
-        ];
-      });
+      systemd.user.tmpfiles.users = lib.genAttrs config.my.users (
+        user:
+        let
+          group = config.users.users.${user}.group;
+        in
+        {
+          rules = [
+            "d %h/.config/zed 0755 - - -"
+            "d %h/.config/zed/themes 0755 - - -"
+            "C %h/.config/zed/settings.json 0644 ${user} ${group} - ${zedSettings}"
+          ]
+          ++ lib.optionals config.my.desktop.niriNoctalia.enable [
+            "d %h/.config/noctalia/templates/zed 0755 - - -"
+            "L+ %h/.config/noctalia/templates/zed/noctalia.json - - - - ${../../dotfiles/noctalia/templates/zed/noctalia.json}"
+          ];
+        }
+      );
     })
 
     # --- 2. mise + nix-ld + nix-direnv (Polyglot Runtimes Native on NixOS) ---

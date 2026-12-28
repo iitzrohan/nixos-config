@@ -1,0 +1,199 @@
+--- a/src/components/polkit_dialog.rs	2026-12-28 12:44:34.384961502 +0530
++++ b/src/components/polkit_dialog.rs	2026-12-28 12:44:34.385986273 +0530
+@@ -50,8 +50,10 @@
+     responder: Option<polkit_agent_helper::Responder>,
+     password: String,
+     password_visible: bool,
+-    message: Option<String>, // TODO show
+-    password_label: String,  // TODO
++    message: Option<String>,
++    message_is_error: bool,
++    prompt_ready: bool,
++    password_label: String,
+     echo: bool,
+     pub text_input_id: iced::id::Id,
+     sensitive: bool,
+@@ -89,6 +91,8 @@
+                 password: String::new(),
+                 password_visible: false,
+                 message: None,
++                message_is_error: false,
++                prompt_ready: false,
+                 password_label: String::new(),
+                 echo: false,
+                 text_input_id,
+@@ -118,8 +122,10 @@
+             // XXX which layer?
+             Msg::Layer(layer_event) => match layer_event {
+                 wayland::LayerEvent::Focused => {
+-                    let cmd = widget::text_input::focus(self.text_input_id.clone());
+-                    return (Some(self), cmd);
++                    if self.prompt_ready {
++                        let cmd = widget::text_input::focus(self.text_input_id.clone());
++                        return (Some(self), cmd);
++                    }
+                 }
+                 _ => {}
+             },
+@@ -133,12 +139,21 @@
+                 polkit_agent_helper::Event::Request(s, echo) => {
+                     self.password_label = s;
+                     self.echo = echo;
++                    self.prompt_ready = true;
++                    self.sensitive = true;
++                    if !self.message_is_error {
++                        self.message = None;
++                    }
++                    let cmd = widget::text_input::focus(self.text_input_id.clone());
++                    return (Some(self), cmd);
+                 }
+                 polkit_agent_helper::Event::ShowError(s) => {
+                     self.message = Some(s);
++                    self.message_is_error = true;
+                 }
+                 polkit_agent_helper::Event::ShowDebug(s) => {
+                     self.message = Some(s);
++                    self.message_is_error = false;
+                 }
+                 polkit_agent_helper::Event::Complete(success) => {
+                     if success {
+@@ -146,14 +161,19 @@
+                     } else {
+                         self.retries += 1;
+                         self.sensitive = true;
++                        self.prompt_ready = false;
+                         self.responder = None;
+                         self.password.clear();
+-                        let cmd = widget::text_input::focus(self.text_input_id.clone());
+-                        return (Some(self), cmd);
++                        self.message = None;
++                        self.message_is_error = false;
++                        return (Some(self), Task::none());
+                     };
+                 }
+             },
+             Msg::Authenticate => {
++                if !self.prompt_ready {
++                    return (Some(self), Task::none());
++                }
+                 self.sensitive = false; // TODO: show spinner?
+                 if let Some(responder) = self.responder.clone() {
+                     let password = self.password.clone();
+@@ -189,40 +209,61 @@
+     pub fn view(&self) -> cosmic::Element<'_, Msg> {
+         // TODO Allocates on every keypress?
+ 
+-        let placeholder = self.password_label.trim_end_matches(':');
+-        let mut password_input = if !self.echo {
+-            widget::secure_input(
+-                placeholder,
+-                &self.password,
+-                Some(Msg::TogglePasswordVisibility),
+-                !self.password_visible,
+-            )
+-            .id(self.text_input_id.clone())
++        let cancel_button = widget::button::standard(&self.msg_cancel).on_press(Msg::Cancel);
++        let mut right_column: Vec<cosmic::Element<_>> = Vec::new();
++
++        let primary_action = if self.prompt_ready {
++            let placeholder = self.password_label.trim_end_matches(':');
++            let mut password_input = if !self.echo {
++                widget::secure_input(
++                    placeholder,
++                    &self.password,
++                    Some(Msg::TogglePasswordVisibility),
++                    !self.password_visible,
++                )
++                .id(self.text_input_id.clone())
++            } else {
++                widget::text_input(placeholder, &self.password).id(self.text_input_id.clone())
++            };
++            let mut authenticate_button = widget::button::suggested(&self.msg_authenticate);
++            if self.sensitive {
++                password_input = password_input.on_input(Msg::Password);
++
++                if self.responder.is_some() {
++                    password_input = password_input.on_submit(|_| Msg::Authenticate);
++                    authenticate_button = authenticate_button.on_press(Msg::Authenticate);
++                }
++            }
++            right_column.push(password_input.into());
++            Some(authenticate_button)
+         } else {
+-            widget::text_input(placeholder, &self.password).id(self.text_input_id.clone())
++            None
+         };
+-        let mut cancel_button = widget::button::standard(&self.msg_cancel).on_press(Msg::Cancel);
+-        let mut authenticate_button = widget::button::suggested(&self.msg_authenticate);
+-        if self.sensitive {
+-            password_input = password_input.on_input(Msg::Password);
+-
+-            if self.responder.is_some() {
+-                password_input = password_input.on_submit(|_| Msg::Authenticate);
+-                authenticate_button = authenticate_button.on_press(Msg::Authenticate);
++
++        if let Some(ref message) = self.message {
++            let text = widget::text::body(message);
++            if self.message_is_error {
++                right_column.push(
++                    text.class(cosmic::theme::Text::Color(iced::Color::from_rgb(
++                        1.0, 0.35, 0.35,
++                    )))
++                    .into(),
++                );
++            } else {
++                right_column.push(text.into());
+             }
+-        }
+-        let mut right_column: Vec<cosmic::Element<_>> = vec![password_input.into()];
+-        if self.retries > 0 {
++        } else if self.retries > 0 {
+             right_column.push(
+                 widget::text::body(&self.msg_invalid_password)
+                     .class(cosmic::theme::Text::Color(iced::Color::from_rgb(
+-                        1.0, 0.0, 0.0,
++                        1.0, 0.35, 0.35,
+                     )))
+                     .into(),
+             );
+         } else {
+-            right_column.push(widget::text::body("").into())
++            right_column.push(widget::text::body("").into());
+         }
++
+         let icon = widget::icon::from_name(
+             self.params
+                 .icon_name
+@@ -230,19 +271,19 @@
+                 .unwrap_or("dialog-authentication"),
+         )
+         .size(64);
+-        widget::autosize::autosize(
+-            widget::dialog::dialog()
+-                .title(&self.msg_authentication_required)
+-                .body(&self.params.message)
+-                .control(widget::column::with_children(right_column).spacing(4))
+-                .icon(icon)
+-                .primary_action(authenticate_button)
+-                .secondary_action(cancel_button),
+-            POLKIT_DIALOG_ID.clone(),
+-        )
+-        .min_width(1.)
+-        .min_height(1.)
+-        .into()
++        let mut dialog = widget::dialog::dialog()
++            .title(&self.msg_authentication_required)
++            .body(&self.params.message)
++            .control(widget::column::with_children(right_column).spacing(4))
++            .icon(icon)
++            .secondary_action(cancel_button);
++        if let Some(authenticate_button) = primary_action {
++            dialog = dialog.primary_action(authenticate_button);
++        }
++        widget::autosize::autosize(dialog, POLKIT_DIALOG_ID.clone())
++            .min_width(1.)
++            .min_height(1.)
++            .into()
+     }
+ 
+     pub fn subscription(&self) -> Subscription<Msg> {

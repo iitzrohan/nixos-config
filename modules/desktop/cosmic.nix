@@ -168,19 +168,85 @@ let
       )'';
   };
 
-  # macOS screenshot/screen-recording ergonomics (Super+Shift+3/4/5/6/S) + Super+Ctrl+1..9
-  # window-to-workspace movement (matching Niri muscle memory) + Apple F4 Spotlight launcher.
+  # Cohesive zero-conflict keyboard shortcuts (native COSMIC + macOS ergonomics + WASD & < >):
+  # - Super           : Focus strictly within workspace (WASD / HJKL / Arrows), window states
+  #                     (F=Maximize, M=Minimize, C=Stack, P=Pin, G=Float), Terminal (Return/T),
+  #                     App Library (Space), Workspace Cycler (Tab), Overview (` / F3),
+  #                     < / > (, / .) = Prev/Next Workspace, V = Clipboard History
+  # - Super + Shift   : Move windows (WASD / HJKL / Arrows), Fullscreen (F), Launcher (Space),
+  #                     Prev Workspace (Tab), Move to Prev/Next Workspace (< / >), capture (3/4/5/6)
+  # - Super + Ctrl    : Workspaces (1..9/0 move, W/S & ↑/↓ switch), Lock Screen (Q)
+  # - Super + Alt     : Monitors (WASD / HJKL / Arrows) & silent SendToWorkspace (1..9/0, < / >)
   shortcutsSeedRules = mkSeedRules "%h/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1" {
     custom = ''
       {
+          (modifiers: [Super], key: "space"): System(AppLibrary),
+          (modifiers: [Super, Shift], key: "space"): System(Launcher),
+          (modifiers: [], key: "XF86Search"): System(Launcher),
+          (modifiers: [Super], key: "grave"): System(WorkspaceOverview),
+          (modifiers: [Super], key: "Tab"): NextWorkspace,
+          (modifiers: [Super, Shift], key: "Tab"): PreviousWorkspace,
+          (modifiers: [Super], key: "v"): Spawn("cosmic-applet-clipboard --toggle"),
+          (modifiers: [Super, Ctrl], key: "q"): System(LockScreen),
+
+          (modifiers: [Super], key: "Return"): System(Terminal),
+          (modifiers: [Super], key: "b"): Disable,
+
+          (modifiers: [Super], key: "f"): Maximize,
+          (modifiers: [Super, Shift], key: "f"): Fullscreen,
+          (modifiers: [Super], key: "m"): Minimize,
+          (modifiers: [Super], key: "c"): ToggleStacking,
+          (modifiers: [Super], key: "p"): ToggleSticky,
+
+          (modifiers: [Super], key: "w"): Focus(Up),
+          (modifiers: [Super], key: "a"): Focus(Left),
+          (modifiers: [Super], key: "s"): Focus(Down),
+          (modifiers: [Super], key: "d"): Focus(Right),
+          (modifiers: [Super, Shift], key: "w"): Move(Up),
+          (modifiers: [Super, Shift], key: "a"): Move(Left),
+          (modifiers: [Super, Shift], key: "s"): Move(Down),
+          (modifiers: [Super, Shift], key: "d"): Move(Right),
+
+          (modifiers: [Super, Ctrl], key: "w"): PreviousWorkspace,
+          (modifiers: [Super, Ctrl], key: "s"): NextWorkspace,
+          (modifiers: [Super, Shift, Ctrl], key: "w"): MoveToPreviousWorkspace,
+          (modifiers: [Super, Shift, Ctrl], key: "s"): MoveToNextWorkspace,
+
+          (modifiers: [Super], key: "comma"): PreviousWorkspace,
+          (modifiers: [Super], key: "period"): NextWorkspace,
+          (modifiers: [Super, Shift], key: "comma"): MoveToPreviousWorkspace,
+          (modifiers: [Super, Shift], key: "period"): MoveToNextWorkspace,
+          (modifiers: [Super, Alt], key: "comma"): SendToPreviousWorkspace,
+          (modifiers: [Super, Alt], key: "period"): SendToNextWorkspace,
+
+          (modifiers: [Super, Alt], key: "w"): SwitchOutput(Up),
+          (modifiers: [Super, Alt], key: "a"): SwitchOutput(Left),
+          (modifiers: [Super, Alt], key: "s"): SwitchOutput(Down),
+          (modifiers: [Super, Alt], key: "d"): SwitchOutput(Right),
+          (modifiers: [Super, Shift, Alt], key: "w"): MoveToOutput(Up),
+          (modifiers: [Super, Shift, Alt], key: "a"): MoveToOutput(Left),
+          (modifiers: [Super, Shift, Alt], key: "s"): MoveToOutput(Down),
+          (modifiers: [Super, Shift, Alt], key: "d"): MoveToOutput(Right),
+          (modifiers: [Super, Ctrl, Alt], key: "Left"): MigrateWorkspaceToOutput(Left),
+          (modifiers: [Super, Ctrl, Alt], key: "Right"): MigrateWorkspaceToOutput(Right),
+          (modifiers: [Super, Ctrl, Alt], key: "Up"): MigrateWorkspaceToOutput(Up),
+          (modifiers: [Super, Ctrl, Alt], key: "Down"): MigrateWorkspaceToOutput(Down),
+          (modifiers: [Super, Ctrl, Alt], key: "w"): MigrateWorkspaceToOutput(Up),
+          (modifiers: [Super, Ctrl, Alt], key: "a"): MigrateWorkspaceToOutput(Left),
+          (modifiers: [Super, Ctrl, Alt], key: "s"): MigrateWorkspaceToOutput(Down),
+          (modifiers: [Super, Ctrl, Alt], key: "d"): MigrateWorkspaceToOutput(Right),
+
+          (modifiers: [Super, Shift], key: "1"): Disable,
+          (modifiers: [Super, Shift], key: "2"): Disable,
           (modifiers: [Super, Shift], key: "3"): Spawn("cosmic-screenshot-fullscreen"),
           (modifiers: [Super, Shift], key: "4"): System(Screenshot),
           (modifiers: [Super, Shift], key: "5"): System(Screenshot),
           (modifiers: [Super, Shift], key: "6"): Spawn("kooha"),
-          (modifiers: [Super, Shift], key: "s"): System(Screenshot),
-          (modifiers: [Super, Shift], key: "l"): System(LockScreen),
-          (modifiers: [Super], key: "v"): Spawn("cosmic-applet-clipboard --toggle"),
-          (modifiers: [], key: "XF86Search"): System(Launcher),
+          (modifiers: [Super, Shift], key: "7"): Disable,
+          (modifiers: [Super, Shift], key: "8"): Disable,
+          (modifiers: [Super, Shift], key: "9"): Disable,
+          (modifiers: [Super, Shift], key: "0"): Disable,
+
           (modifiers: [Super, Ctrl], key: "1"): MoveToWorkspace(1),
           (modifiers: [Super, Ctrl], key: "2"): MoveToWorkspace(2),
           (modifiers: [Super, Ctrl], key: "3"): MoveToWorkspace(3),
@@ -190,22 +256,96 @@ let
           (modifiers: [Super, Ctrl], key: "7"): MoveToWorkspace(7),
           (modifiers: [Super, Ctrl], key: "8"): MoveToWorkspace(8),
           (modifiers: [Super, Ctrl], key: "9"): MoveToWorkspace(9),
+          (modifiers: [Super, Ctrl], key: "0"): MoveToLastWorkspace,
+
+          (modifiers: [Super, Alt], key: "1"): SendToWorkspace(1),
+          (modifiers: [Super, Alt], key: "2"): SendToWorkspace(2),
+          (modifiers: [Super, Alt], key: "3"): SendToWorkspace(3),
+          (modifiers: [Super, Alt], key: "4"): SendToWorkspace(4),
+          (modifiers: [Super, Alt], key: "5"): SendToWorkspace(5),
+          (modifiers: [Super, Alt], key: "6"): SendToWorkspace(6),
+          (modifiers: [Super, Alt], key: "7"): SendToWorkspace(7),
+          (modifiers: [Super, Alt], key: "8"): SendToWorkspace(8),
+          (modifiers: [Super, Alt], key: "9"): SendToWorkspace(9),
+          (modifiers: [Super, Alt], key: "0"): SendToLastWorkspace,
       }'';
   };
 
-  # Float compact utility/dialog windows so they open centered cleanly instead of stretching
-  # into half-screen tiles (matching our Niri floating ergonomics).
+  # Native COSMIC compositor window, workspace & trackpad defaults:
+  # - Auto-tiling enabled per-workspace by default (`Super+Y` toggles any workspace freely)
+  # - Vertical workspaces (native COSMIC default & aligns seamlessly with future scrollable tiling)
+  # - MacBook trackpad defaults (natural scroll, Clickfinger, tap-to-click/drag, palm rejection)
+  # - macOS-style edge snap (16px) for floating windows, click-to-focus, 3s fullscreen cursor hide
+  compSeedRules = mkSeedRules "%h/.config/cosmic/com.system76.CosmicComp/v1" {
+    autotile = "true";
+    autotile_behavior = "PerWorkspace";
+    active_hint = "true";
+    focus_follows_cursor = "false";
+    cursor_follows_focus = "false";
+    edge_snap_threshold = "16";
+    activation_policy = "Focus";
+    cursor_shake_to_find = "true";
+    input_touchpad = ''
+      (
+          state: Enabled,
+          click_method: Some(Clickfinger),
+          disable_while_typing: Some(true),
+          scroll_config: Some((
+              method: Some(TwoFinger),
+              natural_scroll: Some(true),
+              scroll_button: None,
+              scroll_factor: None,
+          )),
+          tap_config: Some((
+              enabled: true,
+              button_map: Some(LeftRightMiddle),
+              drag: true,
+              drag_lock: false,
+          )),
+      )'';
+    workspaces = ''
+      (
+          workspace_mode: OutputBound,
+          workspace_layout: Vertical,
+          action_on_typing: None,
+          workspace_wraparound: true,
+      )'';
+    appearance_settings = ''
+      (
+          clip_floating_windows: true,
+          clip_tiled_windows: true,
+          shadow_tiled_windows: false,
+      )'';
+    cursor_hide = ''
+      (
+          idle_timeout: None,
+          fullscreen_idle_timeout: Some(3),
+          while_typing: false,
+          after_touch: true,
+      )'';
+  };
+
+  # Float compact utility, companion, vault, quick-preview, and popup windows so they open
+  # centered cleanly without reflowing tiled productivity windows (editable in COSMIC Settings ->
+  # Desktop -> Window Management -> Tiling Exceptions).
   windowRulesSeedRules = mkSeedRules "%h/.config/cosmic/com.system76.CosmicSettings.WindowRules/v1" {
     tiling_exception_custom = ''
       [
+          (appid: "^(?i)bitwarden$", title: ".*", enabled: true),
           (appid: "^(org\\.localsend\\.)?localsend_app$", title: ".*", enabled: true),
           (appid: "^io\\.github\\.seadve\\.Kooha$", title: ".*", enabled: true),
           (appid: "^ca\\.andyholmes\\.Valent$", title: ".*", enabled: true),
           (appid: "^scrcpy$", title: ".*", enabled: true),
+          (appid: "^(?i)uxplay$", title: ".*", enabled: true),
           (appid: "^com\\.github\\.tchx84\\.Flatseal$", title: ".*", enabled: true),
           (appid: "^de\\.feschber\\.LanMouse$", title: ".*", enabled: true),
-          (appid: "^(steam|Steam)$", title: "^(Friends List|Steam Settings|Special Offers|Sign in to Steam|Properties|Screenshot Manager|Game Recording|Add Non-Steam Game|.*Guard.*)$", enabled: true),
-          (appid: ".*", title: "^Picture-in-Picture$", enabled: true),
+          (appid: "^com\\.system76\\.CosmicScreenshot$", title: ".*", enabled: true),
+          (appid: "^com\\.system76\\.CosmicViewer$", title: ".*", enabled: true),
+          (appid: "^(xdg-desktop-portal-gtk|gcr-prompter|pinentry.*)$", title: ".*", enabled: true),
+          (appid: ".*", title: "(?i)^picture[- ]in[- ]picture$", enabled: true),
+          (appid: "^(firefox|org\\.mozilla\\.firefox)$", title: "^(Library|About Mozilla Firefox|Page Info|Extension:.*)$", enabled: true),
+          (appid: "^(google-chrome|Google-chrome|com\\.google\\.Chrome)$", title: "^(Task Manager|Bitwarden|Sign in.*)$", enabled: true),
+          (appid: "^(?i)steam$", title: "^(|Friends List|Steam Settings|Special Offers|Sign in to Steam|Properties|Screenshot Manager|Game Recording|Add Non-Steam Game|Steam - News|Steam - Self Updater|Updating Steam.*|Shader Pre-Caching.*|Launch Option.*|.*Guard.*|notificationtoasts_\\d+_desktop)$", enabled: true),
       ]'';
   };
 
@@ -592,6 +732,15 @@ in
                 })
               else
                 prev.cosmic-files;
+            cosmic-osd =
+              if lib.versionOlder prev.cosmic-osd.version "1.13.0" then
+                prev.cosmic-osd.overrideAttrs (old: {
+                  patches = (old.patches or [ ]) ++ [
+                    ../../patches/cosmic-osd/0001-polkit-dialog-pam-messages-and-prompt-gating.patch
+                  ];
+                })
+              else
+                prev.cosmic-osd;
             cosmic-comp =
               if lib.versionOlder prev.cosmic-comp.version "1.13.0" then
                 prev.cosmic-comp.overrideAttrs (old: {
@@ -599,6 +748,8 @@ in
                     ../../patches/cosmic-comp/0001-tiling-attach-blockers-from-ack-configure.patch
                     ../../patches/cosmic-comp/0002-tiling-send-frames-to-pending-blocked-surfaces.patch
                     ../../patches/cosmic-comp/0003-kms-hardware-color-temperature.patch
+                    ../../patches/cosmic-comp/0004-touchpad-3finger-and-4finger-gestures.patch
+                    ../../patches/cosmic-comp/0005-focus-no-workspace-spillover.patch
                   ];
                 })
               else
@@ -668,6 +819,13 @@ in
       }
     );
 
+    # Tune Polkit's pam_fprintd handoff (8s / 2 tries instead of default 30s) so Touch ID
+    # approves in one tap while password fallback arrives briskly (e.g. clamshell / typing).
+    security.pam.services.polkit-1.rules.auth.fprintd.args = lib.mkIf config.services.fprintd.enable [
+      "timeout=8"
+      "max-tries=2"
+    ];
+
     # Avoid cold-boot fprintd race in cosmic-greeter (pop-os/cosmic-greeter#507), and pass
     # NixOS XKB rules XML paths directly to greetd so cosmic-greeter renders the keyboard
     # layout label ("us") instead of a blank button on the login screen.
@@ -702,58 +860,67 @@ in
     };
 
     # Declarative user helpers, COSMIC Files context actions, and clean App Library.
-    # Panel, Dock, and AppList favorites use writable `C` seeds so first boot is 100%
-    # notch-ready and declarative on fresh machines while staying fully editable in COSMIC Settings.
-    systemd.user.tmpfiles.users = lib.genAttrs config.my.users (_: {
-      rules =
-        [
-          "d %h/Pictures/Screenshots 0755 - - -"
-          "d %h/.config/cosmic/com.system76.CosmicFiles/v1 0755 - - -"
-          "L+ %h/.config/cosmic/com.system76.CosmicFiles/v1/context_actions - - - - ${cosmicContextActions}"
+    # Panel, Dock, AppList, CosmicComp, and WindowRules use writable `C` seeds with explicit
+    # `user group` ownership (required by systemd 262+ so non-root `systemd-tmpfiles --user`
+    # copies from read-only root-owned `/nix/store` files with mode 0644 and exit code 0).
+    systemd.user.tmpfiles.users = lib.genAttrs config.my.users (
+      user:
+      let
+        group = config.users.users.${user}.group;
+      in
+      {
+        rules = map (lib.replaceStrings [ " 0644 - - - " ] [ " 0644 ${user} ${group} - " ]) (
+          [
+            "d %h/Pictures/Screenshots 0755 - - -"
+            "d %h/.config/cosmic/com.system76.CosmicFiles/v1 0755 - - -"
+            "L+ %h/.config/cosmic/com.system76.CosmicFiles/v1/context_actions - - - - ${cosmicContextActions}"
 
-          # Profile-derived pinned dock apps (writable seed)
-          "d %h/.config/cosmic/com.system76.CosmicAppList/v1 0755 - - -"
-          "C %h/.config/cosmic/com.system76.CosmicAppList/v1/favorites 0644 - - - ${dockFavoritesRon}"
+            # Profile-derived pinned dock apps (writable seed)
+            "d %h/.config/cosmic/com.system76.CosmicAppList/v1 0755 - - -"
+            "C %h/.config/cosmic/com.system76.CosmicAppList/v1/favorites 0644 - - - ${dockFavoritesRon}"
 
-          # GTK3/GTK4 dark theme seeds so Electron, Flutter, and GTK3 apps match COSMIC Obsidian
-          "d %h/.config/gtk-3.0 0755 - - -"
-          "C %h/.config/gtk-3.0/settings.ini 0644 - - - ${gtk3SettingsSeed}"
-          "d %h/.config/gtk-4.0 0755 - - -"
-          "C %h/.config/gtk-4.0/settings.ini 0644 - - - ${gtk4SettingsSeed}"
-          "r %h/.config/gtk-3.0/noctalia.css - - - -"
-          "r %h/.config/gtk-3.0/noctalia-extensions.css - - - -"
-          "r %h/.config/gtk-3.0/gtk.css.bak - - - -"
-          "r %h/.config/gtk-4.0/noctalia.css - - - -"
-          "r %h/.config/gtk-4.0/noctalia-extensions.css - - - -"
-          "r %h/.config/gtk-4.0/gtk.css.bak - - - -"
+            # GTK3/GTK4 dark theme seeds so Electron, Flutter, and GTK3 apps match COSMIC Obsidian
+            "d %h/.config/gtk-3.0 0755 - - -"
+            "C %h/.config/gtk-3.0/settings.ini 0644 - - - ${gtk3SettingsSeed}"
+            "d %h/.config/gtk-4.0 0755 - - -"
+            "C %h/.config/gtk-4.0/settings.ini 0644 - - - ${gtk4SettingsSeed}"
+            "r %h/.config/gtk-3.0/noctalia.css - - - -"
+            "r %h/.config/gtk-3.0/noctalia-extensions.css - - - -"
+            "r %h/.config/gtk-3.0/gtk.css.bak - - - -"
+            "r %h/.config/gtk-4.0/noctalia.css - - - -"
+            "r %h/.config/gtk-4.0/noctalia-extensions.css - - - -"
+            "r %h/.config/gtk-4.0/gtk.css.bak - - - -"
 
-          # Hardware video decode & XDG MIME defaults
-          "d %h/.config/mpv 0755 - - -"
-          "L+ %h/.config/mpv/mpv.conf - - - - ${mpvConfig}"
-          "L+ %h/.config/mimeapps.list - - - - ${mimeappsCosmic}"
+            # Hardware video decode & XDG MIME defaults
+            "d %h/.config/mpv 0755 - - -"
+            "L+ %h/.config/mpv/mpv.conf - - - - ${mpvConfig}"
+            "L+ %h/.config/mimeapps.list - - - - ${mimeappsCosmic}"
 
-          # Clean App Library (hide TUI/web-UI/duplicate entries; remove stale Niri-era hides)
-          "d %h/.local/share/applications 0755 - - -"
-          "L+ %h/.local/share/applications/cups.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
-          "L+ %h/.local/share/applications/Helix.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
-          "L+ %h/.local/share/applications/btop.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
-          "L+ %h/.local/share/applications/scrcpy-console.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
-          "r %h/.local/share/applications/dev.noctalia.Noctalia.desktop - - - -"
-          "r %h/.local/share/applications/de.feschber.LanMouse.desktop - - - -"
-          "r %h/.local/share/applications/syncthing-ui.desktop - - - -"
-          "r %h/.local/share/applications/scrcpy.desktop - - - -"
-        ]
-        ++ panelEntriesRules
-        ++ panelSeedRules
-        ++ dockSeedRules
-        ++ tkSeedRules
-        ++ themeModeSeedRules
-        ++ themeDarkSeedRules
-        ++ filesTabSeedRules
-        ++ termSeedRules
-        ++ backgroundSeedRules
-        ++ shortcutsSeedRules
-        ++ windowRulesSeedRules;
-    });
+            # Clean App Library (hide TUI/web-UI/duplicate entries; remove stale Niri-era hides)
+            "d %h/.local/share/applications 0755 - - -"
+            "L+ %h/.local/share/applications/cups.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
+            "L+ %h/.local/share/applications/Helix.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
+            "L+ %h/.local/share/applications/btop.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
+            "L+ %h/.local/share/applications/scrcpy-console.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
+            "r %h/.local/share/applications/dev.noctalia.Noctalia.desktop - - - -"
+            "r %h/.local/share/applications/de.feschber.LanMouse.desktop - - - -"
+            "r %h/.local/share/applications/syncthing-ui.desktop - - - -"
+            "r %h/.local/share/applications/scrcpy.desktop - - - -"
+          ]
+          ++ panelEntriesRules
+          ++ panelSeedRules
+          ++ dockSeedRules
+          ++ tkSeedRules
+          ++ themeModeSeedRules
+          ++ themeDarkSeedRules
+          ++ filesTabSeedRules
+          ++ termSeedRules
+          ++ backgroundSeedRules
+          ++ shortcutsSeedRules
+          ++ compSeedRules
+          ++ windowRulesSeedRules
+        );
+      }
+    );
   };
 }

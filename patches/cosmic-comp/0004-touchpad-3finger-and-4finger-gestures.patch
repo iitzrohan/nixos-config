@@ -1,0 +1,188 @@
+diff -ru a/src/input/actions.rs b/src/input/actions.rs
+--- a/src/input/actions.rs	2026-12-28 14:10:10.434029485 +0530
++++ b/src/input/actions.rs	2026-12-28 14:11:07.721774119 +0530
+@@ -116,6 +116,9 @@
+ 
+     pub fn handle_swipe_action(&mut self, action: gestures::SwipeAction, seat: &Seat<State>) {
+         use gestures::SwipeAction;
++        if self.common.shell.read().session_lock.is_some() {
++            return;
++        }
+         let wraparound: bool = self
+             .common
+             .config
+@@ -142,6 +145,41 @@
+                     &mut self.common.workspace_state.update(),
+                 );
+             }
++            SwipeAction::FocusLeft
++            | SwipeAction::FocusRight
++            | SwipeAction::FocusUp
++            | SwipeAction::FocusDown => {
++                let dir = match action {
++                    SwipeAction::FocusLeft => FocusDirection::Left,
++                    SwipeAction::FocusRight => FocusDirection::Right,
++                    SwipeAction::FocusUp => FocusDirection::Up,
++                    SwipeAction::FocusDown => FocusDirection::Down,
++                    _ => unreachable!(),
++                };
++                let result = self.common.shell.read().next_focus(dir, seat);
++                if let FocusResult::Some(target) = result {
++                    Shell::set_focus(self, Some(&target), seat, None, true);
++                }
++            }
++            SwipeAction::WorkspaceOverview
++            | SwipeAction::Launcher
++            | SwipeAction::WindowSwitcher
++            | SwipeAction::WindowSwitcherPrevious => {
++                let sys = match action {
++                    SwipeAction::WorkspaceOverview => {
++                        shortcuts::action::System::WorkspaceOverview
++                    }
++                    SwipeAction::Launcher => shortcuts::action::System::Launcher,
++                    SwipeAction::WindowSwitcher => shortcuts::action::System::WindowSwitcher,
++                    SwipeAction::WindowSwitcherPrevious => {
++                        shortcuts::action::System::WindowSwitcherPrevious
++                    }
++                    _ => unreachable!(),
++                };
++                if let Some(command) = self.common.config.system_actions.get(&sys) {
++                    self.spawn_command(command.clone());
++                }
++            }
+         }
+     }
+ 
+diff -ru a/src/input/gestures/mod.rs b/src/input/gestures/mod.rs
+--- a/src/input/gestures/mod.rs	2026-12-28 14:10:10.432028763 +0530
++++ b/src/input/gestures/mod.rs	2026-12-28 14:11:07.685767616 +0530
+@@ -12,10 +12,24 @@
+     timestamp: Duration,
+ }
+ 
+-#[derive(Debug, Clone, Copy)]
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum SwipeAction {
+     NextWorkspace,
+     PrevWorkspace,
++    FocusLeft,
++    FocusRight,
++    FocusUp,
++    FocusDown,
++    WorkspaceOverview,
++    Launcher,
++    WindowSwitcher,
++    WindowSwitcherPrevious,
++}
++
++impl SwipeAction {
++    pub fn is_workspace_swipe(self) -> bool {
++        matches!(self, Self::NextWorkspace | Self::PrevWorkspace)
++    }
+ }
+ 
+ #[derive(Debug, Clone)]
+diff -ru a/src/input/mod.rs b/src/input/mod.rs
+--- a/src/input/mod.rs	2026-12-28 14:10:10.435029846 +0530
++++ b/src/input/mod.rs	2026-12-28 14:11:07.761781345 +0530
+@@ -1202,7 +1202,10 @@
+                     .cloned();
+                 if let Some(seat) = maybe_seat {
+                     self.common.idle_notifier_state.notify_activity(&seat);
+-                    if event.fingers() >= 3 && !workspace_overview_is_open(&seat.active_output()) {
++                    if event.fingers() >= 3
++                        && (!workspace_overview_is_open(&seat.active_output())
++                            || event.fingers() == 4)
++                    {
+                         self.common.gesture_state = Some(GestureState::new(event.fingers()));
+                     } else {
+                         let serial = SERIAL_COUNTER.next_serial();
+@@ -1244,9 +1247,10 @@
+                             } else {
+                                 true
+                             };
++                            let overview_open = workspace_overview_is_open(&seat.active_output());
+                             activate_action = match gesture_state.fingers {
+-                                3 => None, // TODO: 3 finger gestures
+-                                4 => {
++                                // 3-finger: 1:1 workspace glide along workspace axis + focus window along cross axis
++                                3 if !overview_open => {
+                                     if self.common.config.cosmic_conf.workspaces.workspace_layout
+                                         == WorkspaceLayout::Horizontal
+                                     {
+@@ -1265,7 +1269,9 @@
+                                                     Some(SwipeAction::NextWorkspace)
+                                                 }
+                                             }
+-                                            _ => None, // TODO: Other actions
++                                            Some(Direction::Up) => Some(SwipeAction::FocusUp),
++                                            Some(Direction::Down) => Some(SwipeAction::FocusDown),
++                                            _ => None,
+                                         }
+                                     } else {
+                                         match gesture_state.direction {
+@@ -1283,10 +1289,32 @@
+                                                     Some(SwipeAction::NextWorkspace)
+                                                 }
+                                             }
+-                                            _ => None, // TODO: Other actions
++                                            Some(Direction::Left) => Some(SwipeAction::FocusLeft),
++                                            Some(Direction::Right) => Some(SwipeAction::FocusRight),
++                                            _ => None,
+                                         }
+                                     }
+                                 }
++                                // 4-finger: Mission Control overview (up / down to close), Launcher (down), Window Switcher (left/right)
++                                4 => match gesture_state.direction {
++                                    Some(Direction::Up) if !overview_open => {
++                                        Some(SwipeAction::WorkspaceOverview)
++                                    }
++                                    Some(Direction::Down) => {
++                                        if overview_open {
++                                            Some(SwipeAction::WorkspaceOverview)
++                                        } else {
++                                            Some(SwipeAction::Launcher)
++                                        }
++                                    }
++                                    Some(Direction::Right) if !overview_open => {
++                                        Some(SwipeAction::WindowSwitcher)
++                                    }
++                                    Some(Direction::Left) if !overview_open => {
++                                        Some(SwipeAction::WindowSwitcherPrevious)
++                                    }
++                                    _ => None,
++                                },
+                                 _ => None,
+                             };
+ 
+@@ -1315,7 +1343,7 @@
+                         );
+                     }
+ 
+-                    if let Some(action) = activate_action {
++                    if let Some(action) = activate_action.filter(|a| a.is_workspace_swipe()) {
+                         self.handle_swipe_action(action, &seat);
+                     }
+                 }
+@@ -1330,7 +1358,7 @@
+                     .cloned();
+                 if let Some(seat) = maybe_seat {
+                     self.common.idle_notifier_state.notify_activity(&seat);
+-                    if let Some(ref gesture_state) = self.common.gesture_state {
++                    if let Some(gesture_state) = self.common.gesture_state.take() {
+                         match gesture_state.action {
+                             Some(SwipeAction::NextWorkspace) | Some(SwipeAction::PrevWorkspace) => {
+                                 let velocity = gesture_state.velocity();
+@@ -1348,9 +1376,11 @@
+                                     &mut self.common.workspace_state.update(),
+                                 );
+                             }
++                            Some(action) if !event.cancelled() && gesture_state.delta >= 35.0 => {
++                                self.handle_swipe_action(action, &seat);
++                            }
+                             _ => {}
+                         }
+-                        self.common.gesture_state = None;
+                     } else {
+                         let serial = SERIAL_COUNTER.next_serial();
+                         let pointer = seat.get_pointer().unwrap();

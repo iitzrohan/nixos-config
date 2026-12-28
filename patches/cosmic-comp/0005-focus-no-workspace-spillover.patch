@@ -1,0 +1,56 @@
+--- a/src/input/actions.rs	2026-12-28 14:38:29.685669226 +0530
++++ b/src/input/actions.rs	2026-12-28 14:38:59.624658732 +0530
+@@ -795,42 +795,20 @@
+                         };
+ 
+                         if let Some(direction) = dir {
+-                            if let Some(last_mod_serial) = seat.last_modifier_change_for(backend_id)
+-                            {
+-                                let mut shell = self.common.shell.write();
+-                                if !shell
+-                                    .previous_workspace_idx
+-                                    .as_ref()
+-                                    .is_some_and(|(serial, _, _)| *serial == last_mod_serial)
+-                                {
+-                                    let current_output = seat.active_output();
+-                                    let workspace_idx =
+-                                        shell.workspaces.active_num(&current_output).1;
+-                                    shell.previous_workspace_idx = Some((
+-                                        last_mod_serial,
+-                                        current_output.downgrade(),
+-                                        workspace_idx,
+-                                    ));
+-                                }
++                            let crosses_workspace_axis = matches!(
++                                (
++                                    direction,
++                                    self.common.config.cosmic_conf.workspaces.workspace_layout,
++                                ),
++                                (Direction::Left | Direction::Right, WorkspaceLayout::Horizontal)
++                                    | (Direction::Up | Direction::Down, WorkspaceLayout::Vertical)
++                            );
++                            if crosses_workspace_axis {
++                                return;
+                             }
+ 
+-                            let action = match (
+-                                direction,
+-                                self.common.config.cosmic_conf.workspaces.workspace_layout,
+-                            ) {
+-                                (Direction::Left, WorkspaceLayout::Horizontal)
+-                                | (Direction::Up, WorkspaceLayout::Vertical) => {
+-                                    Action::PreviousWorkspace
+-                                }
+-                                (Direction::Right, WorkspaceLayout::Horizontal)
+-                                | (Direction::Down, WorkspaceLayout::Vertical) => {
+-                                    Action::NextWorkspace
+-                                }
+-                                _ => Action::SwitchOutput(direction),
+-                            };
+-
+                             self.handle_shortcut_action(
+-                                action,
++                                Action::SwitchOutput(direction),
+                                 backend_id,
+                                 seat,
+                                 serial,

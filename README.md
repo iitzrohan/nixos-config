@@ -14,10 +14,11 @@ No Home Manager, no external flake bloat, full Bazzite-style ergonomics (`ujust`
 ## Highlights
 
 - **Native Pure-Rust COSMIC Desktop (`my.desktop.cosmic`):**
-  - **Compositor (`cosmic-comp` 1.12 + 3 surgical patches, auto-gated `< 1.13.0`):**
+  - **Compositor (`cosmic-comp` 1.12 + 5 surgical patches, auto-gated `< 1.13.0`):**
     - Backports upstream PR `#3215` deferred `TilingBlocker` attachment on `ack_configure`.
     - Fixes the 500 ms `TilingBlocker` ↔ `wl_surface.frame` deadlock so newly-mapped tiled windows open instantaneously without blinking.
     - Adds native hardware DRM 3×3 `CTM` color temperature support (`com.system76.CosmicComp/v1/color_temperature`) for zero-overhead True Tone & Night Light on Apple Silicon and standard KMS displays.
+    - Adds native compositor 3- & 4-finger touchpad gestures (3-finger ↑/↓ 1:1 workspace glide, 3-finger ←/→ focus window, 4-finger ↑ Mission Control overview / ↓ Launcher & close overview / ←/→ Window Switcher) and keeps directional window focus strictly within the current workspace (no accidental workspace spillover).
   - **Native Pure-Rust Applets (`pkgs/cosmic-applet-aurora`):**
     - **`cosmic-applet-sysmon` (Top-Left):** Vorssaint / iStat Menus-inspired telemetry strip with crisp tinted vector icons, live GPU Canvas mini CPU sparkline, RAM fill bar, compact 2-line stacked `↓ / ↑` network rates, plus a frosted popover with smooth GPU area charts (CPU, RAM, Power), Apple Silicon M5 SMC sensors (SoC die/GPU/NVMe temps, watts, fan RPM, battery health & cycles), Top Processes, and customizable Bar Style (*Graphs* / *Icons* / *Text*).
     - **`cosmic-applet-aurora` (Top-Right Control Center):** Frosted macOS Sequoia-style cards for **System** (Auto-Brightness + lux, True Tone + room Kelvin, hardware CTM Night Light + warmth slider, **ProMotion / Refresh Rate** `120 Hz VRR` / `120 Hz` / `60 Hz`, 80%/100% Battery Charge Limit, 3-mode Lid & Sleep Guard, Boot macOS Next) and **Connect** (Tailscale + IP, AirPlay Receiver, Syncthing + UI, LAN Mouse, LocalSend, Valent, Android Mirror, Bitwarden + SSH Agent). Includes an event-driven PipeWire privacy monitor (`pw-dump -m`, 0% idle CPU) that defers Camera/Mic dots to Aurora's unforgeable kernel `capture_privacy` notch indicator on Apple Silicon while showing Screen Share/Recording + exact `"In Use"` app names (and all 3 dots automatically on standard Linux hosts).
@@ -54,8 +55,9 @@ nixos-config/
 ├── pkgs/
 │   └── cosmic-applet-aurora/      # Pure-Rust libcosmic applet suite (SysMon, Control Center, Clipboard, macOS Battery)
 ├── patches/
-│   ├── cosmic-comp/               # PR #3215 blocker fix, tiled frame unblock, hardware DRM CTM
-│   └── cosmic-files/              # Declarative `submenu` (Share >) support for context_actions
+│   ├── cosmic-comp/               # PR #3215 blocker fix, frame unblock, hardware DRM CTM, gestures & strict focus
+│   ├── cosmic-files/              # Declarative `submenu` (Share >) support for context_actions
+│   └── cosmic-osd/                # Polkit PAM prompt gating + live Touch ID message rendering (#172)
 ├── modules/
 │   ├── options.nix                # Central `my.*` option declarations
 │   ├── core/

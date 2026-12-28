@@ -730,8 +730,13 @@ in
       ]);
 
     # Declaratively provision dotfiles, palettes, templates, and default apps for every user.
-    systemd.user.tmpfiles.users = lib.genAttrs config.my.users (_: {
-      rules = [
+    systemd.user.tmpfiles.users = lib.genAttrs config.my.users (
+      user:
+      let
+        group = config.users.users.${user}.group;
+      in
+      {
+        rules = [
         # --- Niri & Screenshots directory ---
         "d %h/.config/niri 0755 - - -"
         "L+ %h/.config/niri/config.kdl - - - - ${../../dotfiles/niri/config.kdl}"
@@ -784,9 +789,9 @@ in
 
         # --- Writable seed configs for Helix & btop (populated if absent so Noctalia hooks can update) ---
         "d %h/.config/helix 0755 - - -"
-        "C %h/.config/helix/config.toml 0644 - - - ${../../dotfiles/helix/config.toml}"
+        "C %h/.config/helix/config.toml 0644 ${user} ${group} - ${../../dotfiles/helix/config.toml}"
         "d %h/.config/btop 0755 - - -"
-        "C %h/.config/btop/btop.conf 0644 - - - ${../../dotfiles/btop/btop.conf}"
+        "C %h/.config/btop/btop.conf 0644 ${user} ${group} - ${../../dotfiles/btop/btop.conf}"
 
         # --- mpv hardware decode & XDG default apps ---
         "d %h/.config/mpv 0755 - - -"
@@ -802,6 +807,7 @@ in
       ]
       ++ lib.optional (cfg.hostNiriConfig != null)
         "L+ %h/.config/niri/host.kdl - - - - ${cfg.hostNiriConfig}";
-    });
+      }
+    );
   };
 }

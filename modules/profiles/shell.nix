@@ -93,13 +93,19 @@ in
       alias cat='bat --paging=never --style=plain'
     '';
 
-    systemd.user.tmpfiles.users = lib.genAttrs config.my.users (_: {
-      rules = [
-        "d %h/.config 0755 - - -"
-        "L+ %h/.config/starship.toml - - - - ${starshipConfig}"
-        "d %h/.config/atuin 0755 - - -"
-        "C %h/.config/atuin/config.toml 0644 - - - ${atuinConfig}"
-      ];
-    });
+    systemd.user.tmpfiles.users = lib.genAttrs config.my.users (
+      user:
+      let
+        group = config.users.users.${user}.group;
+      in
+      {
+        rules = [
+          "d %h/.config 0755 - - -"
+          "L+ %h/.config/starship.toml - - - - ${starshipConfig}"
+          "d %h/.config/atuin 0755 - - -"
+          "C %h/.config/atuin/config.toml 0644 ${user} ${group} - ${atuinConfig}"
+        ];
+      }
+    );
   };
 }
