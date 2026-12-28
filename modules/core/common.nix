@@ -149,7 +149,7 @@ let
         fi
       done
       if command -v valent >/dev/null 2>&1; then
-        printf "  user/%-24s %s\n" "valent (xdg-autostart)" "$(systemctl --user is-active app-ca.andyholmes.Valent-autostart@autostart.service 2>/dev/null || true)"
+        printf "  user/%-24s %s\n" "valent (xdg-autostart)" "$(systemctl --user is-active 'app-ca.andyholmes.Valent\x2dautostart@autostart.service' 2>/dev/null || true)"
       fi
       for s in aurora-fido cosmic-greeter-daemon tailscaled avahi-daemon usbmuxd power-profiles-daemon automatic-timezoned; do
         if systemctl list-unit-files "$s.service" 2>/dev/null | grep -q "$s.service"; then
@@ -228,9 +228,9 @@ let
       status:
           @${statusScript}/bin/nixos-status
 
-      # Safely clean old Nix generations (keeping last 5 / 7 days)${lib.optionalString hasFlatpak " and unused Flatpaks"}
+      # Safely clean old Nix generations (keeping last 5)${lib.optionalString hasFlatpak " and unused Flatpaks"}
       clean:
-          nh clean all --keep 5 --keep-since 7d
+          nh clean --elevation-strategy=${elevateScript}/bin/nixos-elevate all --keep 5
     ''
     + lib.optionalString hasFlatpak "    flatpak uninstall --unused -y\n"
     + ''

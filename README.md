@@ -2,35 +2,42 @@
 
 A modular, multi-host, multi-user, multi-architecture NixOS flake designed for **Aurora Silicon NixOS** (Apple Silicon Macs, `aarch64-linux`) and standard Linux machines (`x86_64-linux` / `aarch64-linux`).
 
-Built around a **zero-Qt, zero-GNOME-desktop, pure-Wayland** architecture with two cleanly selectable desktop environments per host:
+Built around a **zero-Qt, zero-KDE, zero-GNOME-desktop, pure-Wayland** architecture with two cleanly selectable desktop environments per host:
 
-1. **Native Pure-Rust COSMIC Desktop (`my.desktop.cosmic`, default on `macbook-pro-m5`)** — System76's COSMIC 1.12 (`cosmic-comp`, `cosmic-panel`, `cosmic-greeter`, `cosmic-files`, `cosmic-term`, `cosmic-settings`, `xdg-desktop-portal-cosmic`) enhanced with surgical upstream-style patches, an authentic Obsidian/Sapphire frosted-glass theme, and our native pure-Rust Vorssaint-inspired applet suite (**System Monitor**, **Aurora Control Center**, **Clipboard History**, **macOS Battery**).
-2. **Niri + Noctalia v5 (`my.desktop.niriNoctalia`)** — Preserved modularly for hosts that prefer Niri's scrollable tiling + Noctalia shell.
+1. **Native Pure-Rust COSMIC Desktop (`my.desktop.cosmic`, default on `macbook-pro-m5`)** — System76's COSMIC 1.12 (`cosmic-comp`, `cosmic-panel`, `cosmic-greeter`, `cosmic-files`, `cosmic-term`, `cosmic-settings`, `xdg-desktop-portal-cosmic`) enhanced with surgical upstream-gated patches, an authentic Obsidian/Sapphire frosted-glass theme, and our native pure-Rust Vorssaint-inspired applet suite (**System Monitor**, **Aurora Control Center**, **Clipboard History**, **macOS Battery**).
+2. **Niri + Noctalia v5 (`my.desktop.niriNoctalia`)** — Preserved modularly for hosts that prefer Niri's scrollable tiling + Noctalia shell, with automatic zero-trace cleanup when switching desktops.
 
-No Home Manager, no external flake bloat, full Bazzite-style ergonomics (`ujust`, rootless Podman/Distrobox, declarative Flathub/Flatpak sync, native Steam/GameMode/Gamescope gaming).
+No Home Manager, no external flake bloat, full Bazzite-style ergonomics (`ujust` with context-aware Touch ID Polkit elevation, rootless Podman/Distrobox, declarative Flathub/Flatpak sync, native Steam/GameMode/Gamescope gaming).
 
 ---
 
 ## Highlights
 
 - **Native Pure-Rust COSMIC Desktop (`my.desktop.cosmic`):**
-  - **Compositor (`cosmic-comp` 1.12 + 5 surgical patches, auto-gated `< 1.13.0`):**
-    - Backports upstream PR `#3215` deferred `TilingBlocker` attachment on `ack_configure`.
-    - Fixes the 500 ms `TilingBlocker` ↔ `wl_surface.frame` deadlock so newly-mapped tiled windows open instantaneously without blinking.
+  - **Compositor (`cosmic-comp` 1.12 + 6 surgical patches, auto-gated `< 1.13.0`):**
+    - Backports upstream PR `#3215` deferred `TilingBlocker` attachment on `ack_configure` and fixes the 500 ms `TilingBlocker` ↔ `wl_surface.frame` deadlock so newly-mapped tiled windows open instantaneously without blinking.
     - Adds native hardware DRM 3×3 `CTM` color temperature support (`com.system76.CosmicComp/v1/color_temperature`) for zero-overhead True Tone & Night Light on Apple Silicon and standard KMS displays.
-    - Adds native compositor 3- & 4-finger touchpad gestures (3-finger ↑/↓ 1:1 workspace glide, 3-finger ←/→ focus window, 4-finger ↑ Mission Control overview / ↓ Launcher & close overview / ←/→ Window Switcher) and keeps directional window focus strictly within the current workspace (no accidental workspace spillover).
+    - Adds native compositor 3- & 4-finger touchpad gestures (3-finger ↑/↓ 1:1 workspace glide, 3-finger ←/→ focus window, 4-finger ↑ Mission Control overview / ↓ Launcher & close overview / ←/→ Window Switcher) and keeps directional focus strictly within the current workspace (no accidental workspace spillover).
+    - Adds native **per-app workspace assignment** (`0006-workspace-assignment.patch`, live-reloaded from `com.system76.CosmicSettings.WindowRules/v1/workspace_assignment`) with dynamic slot creation, leading empty-slot preservation, automatic cleanup of trailing empty workspaces when closed, configurable `follow_focus`, and explicit pass-through rules (PiP, Steam toasts/popups).
   - **Native Pure-Rust Applets (`pkgs/cosmic-applet-aurora`):**
-    - **`cosmic-applet-sysmon` (Top-Left):** Vorssaint / iStat Menus-inspired telemetry strip with crisp tinted vector icons, live GPU Canvas mini CPU sparkline, RAM fill bar, compact 2-line stacked `↓ / ↑` network rates, plus a frosted popover with smooth GPU area charts (CPU, RAM, Power), Apple Silicon M5 SMC sensors (SoC die/GPU/NVMe temps, watts, fan RPM, battery health & cycles), Top Processes, and customizable Bar Style (*Graphs* / *Icons* / *Text*).
-    - **`cosmic-applet-aurora` (Top-Right Control Center):** Frosted macOS Sequoia-style cards for **System** (Auto-Brightness + lux, True Tone + room Kelvin, hardware CTM Night Light + warmth slider, **ProMotion / Refresh Rate** `120 Hz VRR` / `120 Hz` / `60 Hz`, 80%/100% Battery Charge Limit, 3-mode Lid & Sleep Guard, Boot macOS Next) and **Connect** (Tailscale + IP, AirPlay Receiver, Syncthing + UI, LAN Mouse, LocalSend, Valent, Android Mirror, Bitwarden + SSH Agent). Includes an event-driven PipeWire privacy monitor (`pw-dump -m`, 0% idle CPU) that defers Camera/Mic dots to Aurora's unforgeable kernel `capture_privacy` notch indicator on Apple Silicon while showing Screen Share/Recording + exact `"In Use"` app names (and all 3 dots automatically on standard Linux hosts).
-    - **`cosmic-applet-clipboard` (Top-Right Clipboard History):** Event-driven (`wl-paste --watch`, 0% idle CPU) frosted clipboard history (`Super + V` overlay + top-bar menu) with search, pinning, 0600 local persistence, and automatic password-manager exclusion (`x-kde-passwordManagerHint` / Bitwarden).
-    - **`cosmic-applet-battery` (Top-Right macOS Battery):** Native GPU-Canvas macOS Sequoia-style rounded battery capsule with bold percentage numerals rendered **inside** the battery body (proportional fill, green + lightning bolt when charging, amber in Power Saver mode, coral red at `≤ 20%`, scaling across `XS`–`XL` and Dark/Light themes) plus a frosted popover with live ETA, Watts, health/cycles, Power Mode pills, and Display/Keyboard Brightness sliders.
-  - **COSMIC Files (`cosmic-files` + `0001-context-actions-submenu.patch`):** Adds native `submenu` (`menu::Item::Folder`) support to declarative `context_actions` so right-clicking files or folders shows one clean **`Share ▸`** submenu (**LocalSend** native files & folders, **Taildrop** files + auto-zipped folders, **Valent** files) alongside `Open in Zed` and `Open in Antigravity` (keeping native `Shift+Right-Click` / `Ctrl+Shift+C` for `Copy path`).
-  - **Unified Obsidian + Sapphire Theme & Frosted Glass:** Authentic `cosmic-theme` v2 dark theme (`#111114` Obsidian + `#8ab4f8` Sapphire Blue + `Compact` density + GPU `frosted_panel` / `frosted_applets` / `frosted_system_interface` + `1px` active outline), `adw-gtk3-dark` so GTK3/Electron/Flutter apps (LocalSend, Bitwarden, Antigravity menus) match seamlessly, declarative floating window rules for compact utility/PiP windows, Touch ID login/lockscreen (`cosmic-greeter` + `X11_BASE_RULES_XML`), and macOS screenshot/recording shortcuts (`Super+Shift+3/4/5/6/S`).
-- **Passkeys, Chrome, Git SSH Signing & Continuity:** Official **Google Chrome** (`aarch64-linux` + `x86_64-linux` native Wayland HiDPI, VA-API, 2-finger macOS swipe, Bluetooth caBLE QR passkeys), **Bitwarden** (Desktop Touch ID/Polkit unlock + SSH Agent `IdentityAgent` + `rbw` + auto-installed Firefox & Chrome extensions), Secure Enclave Touch ID FIDO2 (`aurora.fido`), multi-user declarative Git SSH commit signing (`my.userGit.<user>`) + `gnupg`/`pinentry-gnome3`, **LocalSend**, **Valent**, **Tailscale** (+ folder-capable **Taildrop**), **Syncthing**, **lan-mouse**, **UxPlay** (AirPlay 2), **scrcpy**, **usbmuxd/ifuse/gvfs** (USB-C iPhone files), **rclone**, and a pure-Rust modern shell (**starship**, **atuin**, **zoxide**, **fzf**, **rg**, **fd**, **eza**, **bat**, **mosh**).
+    - **`cosmic-applet-sysmon` (Top-Left):** Borderless native COSMIC telemetry strip with live GPU Canvas mini CPU sparkline, RAM fill bar, and `↓ / ↑` network rates, plus a frosted popover with GPU area charts (CPU, RAM, Power), Apple Silicon M5 SMC sensors (SoC die/GPU/NVMe temps, watts, fan RPM, battery health & cycles), Top Processes, and customizable Bar Style (*Graphs* / *Icons* / *Text*). Uses a minimal 2-file SMC bar summary when closed (`macsmc_soc_die` + total power) with zero hidden disk/swap/load polling.
+    - **`cosmic-applet-aurora` (Top-Right Control Center):** Frosted macOS Sequoia-style cards for **System** (Auto-Brightness + lux, True Tone + room Kelvin, hardware CTM Night Light + warmth slider, **ProMotion / Refresh Rate** `120 Hz VRR` / `120 Hz` / `60 Hz`, 80%/100% Battery Charge Limit, 3-mode Lid & Sleep Guard, Boot macOS Next) and **Connect** (Tailscale + IP, AirPlay Receiver, Syncthing + UI, LAN Mouse, LocalSend, Valent, Android Mirror, Bitwarden + SSH Agent). Includes an event-driven PipeWire privacy monitor (`pw-dump -m`, `0.0 cs/s` idle) that defers Camera/Mic dots to Aurora's unforgeable kernel `capture_privacy` notch indicator on Apple Silicon while showing Screen Share/Recording + `"In Use"` app names (and all 3 dots on standard Linux hosts).
+    - **`cosmic-applet-clipboard` (Top-Right Clipboard History):** Event-driven (`wl-paste --watch`, `0.0 cs/s` idle) frosted Obsidian clipboard overlay (`Super + V`) and top-bar menu with search, pinning, 0600 local persistence, click-outside dismissal, and password-manager exclusion (`x-kde-passwordManagerHint` / Bitwarden).
+    - **`cosmic-applet-battery` (Top-Right macOS Battery):** Native GPU-Canvas macOS Sequoia-style battery capsule with bold percentage numerals rendered **inside** the battery body (proportional fill, green + lightning bolt when charging, amber in Power Saver mode, coral red at `≤ 20%`, scaling across `XS`–`XL` and Dark/Light themes) plus a frosted popover with live ETA, Watts, health/cycles, Power Mode pills, and Display/Keyboard Brightness sliders. Driven by a zero-fork background badge watcher (`0.0 cs/s` main thread, zero idle GPU redraws).
+  - **COSMIC Files, OSD & Native Portals:**
+    - `cosmic-files` (`0001-context-actions-submenu.patch`): Native `Share ▸` right-click submenu (**LocalSend** files & folders, **Taildrop** files + auto-zipped folders, **Valent** files) alongside `Open in Zed` and `Open in Antigravity` (`Shift+Right-Click` / `Ctrl+Shift+C` for native `Copy path`).
+    - `cosmic-osd` (`0001-polkit-dialog-pam-messages-and-prompt-gating.patch`): Renders live PAM Touch ID prompts and gates password submission until PAM asks (`timeout=8 max-tries=2` fast handoff).
+    - Native **`xdg-desktop-portal-cosmic` priority** (`/etc/xdg/xdg-desktop-portal/cosmic-portals.conf`) overrides Flatpak's generic `portals.conf` so Zed, Chrome, Firefox, Antigravity, and Flatpak apps all open COSMIC's native pure-Rust File Chooser.
+  - **Unified Obsidian + Sapphire Theme & Frosted Glass:** Authentic `cosmic-theme` v2 dark theme (`#111114` Obsidian + `#8ab4f8` Sapphire Blue + `Compact` density + GPU frosted surfaces + `1px` active outline), declarative system `dconf` dark defaults + `adw-gtk3-dark` for GTK/Electron/Flutter parity, 15 declarative floating window exceptions, and Touch ID login/lockscreen (`cosmic-greeter`).
+- **Zero-Tradeoff Power, I/O & Efficiency Tuning:**
+  - Btrfs `/` & `/home` mounted with `noatime,commit=60` (preserving `compress=zstd:1` and `discard=async`), `workqueue.power_efficient=1` (routes unbound kernel housekeeping onto E-cores without throttling P-core boost), ZRAM/NVMe VM sysctls (`dirty_writeback_centisecs=1500`, `dirty_expire_centisecs=6000`, `swappiness=100`, `page-cluster=0`, `vfs_cache_pressure=50`), `MaxUse=200M` journal & coredump caps, weekly `nix.gc` (14 d) & `nix.optimise`, pure blocking `aurora-lid-guard` (`0` wakeups/hr), and disabled redundant `fstrim.timer`, `ModemManager`, and `cups-browsed`.
+  - Background build ergonomics: `nix-daemon` runs with `batch` CPU scheduling, `Nice = 15`, and `idle` I/O class so full-throttle builds never stutter audio or desktop animations.
+- **Browsers, Passkeys, Git SSH Signing & Continuity:**
+  - Declarative default browser (`my.browsers.default`), official **Google Chrome** (`aarch64-linux` + `x86_64-linux` native Wayland HiDPI, AVD VA-API hardware decode **and** encode, native ARM64 Widevine DRM, 2-finger macOS swipe, Bluetooth caBLE QR passkeys, clean managed policies) alongside **Firefox** (Aurora VA-API decode + hardware WebRTC encode).
+  - **Bitwarden** (Desktop Touch ID/Polkit unlock + SSH Agent `IdentityAgent` + `rbw` + auto-installed Firefox & Chrome extensions), Secure Enclave Touch ID FIDO2 (`aurora.fido`), 10-minute OpenSSH `ControlMaster` multiplexing scoped to Git forges (`github.com`, `gitlab.com`, `codeberg.org`), multi-user declarative Git SSH commit signing (`my.userGit.<user>`) + `gnupg`/`pinentry-gnome3`, **LocalSend**, **Valent**, **Tailscale** (+ folder-capable **Taildrop**), **Syncthing**, **lan-mouse**, **UxPlay** (AirPlay 2), **scrcpy**, **usbmuxd/ifuse/gvfs** (USB-C iPhone files), **rclone**, and a pure-Rust modern shell (**starship**, **atuin**, **zoxide**, **fzf**, **rg**, **fd**, **eza**, **bat**, **mosh**).
 - **Truly Modular Across Macs & Linux PCs:**
-  - **Aurora Silicon Macs:** Preserves `sudo aurora-update`, GRUB/Stage 2 trial updates, binary caches, Apple Silicon kernel, Mesa/Vulkan, AVD VA-API, `speakerguardd-v2`, Touch ID/SEP, and `aurora-flatpak-gl`.
+  - **Aurora Silicon Macs:** Preserves `aurora-update`, GRUB/Stage 2 trial updates, binary caches, Apple Silicon kernel, Mesa/Vulkan, AVD VA-API, `speakerguardd-v2`, Touch ID/SEP, and `aurora-flatpak-gl`.
   - **Standard Linux (`x86_64-linux` / `aarch64-linux`):** `modules/core/workstation.nix` automatically wires PipeWire, NetworkManager, Bluetooth, `hardware.graphics`, Firefox, `power-profiles-daemon`, `zramSwap`, `printing`, `udisks2`, and `fwupd` with `lib.mkDefault`.
-  - **Background Build Ergonomics:** `nix-daemon` runs with `batch` CPU scheduling, `Nice = 15`, and `idle` I/O class so full-throttle local builds never stutter audio or desktop animations.
 
 ---
 
@@ -43,7 +50,7 @@ nixos-config/
 ├── hosts/
 │   ├── macbook-pro-m5/            # 14-inch MacBook Pro M5 (Mac17,2 / J704) — Native COSMIC
 │   │   ├── machine.nix            # Hardware UUIDs from Aurora installer
-│   │   ├── default.nix            # Feature toggles (my.*)
+│   │   ├── default.nix            # Feature toggles & workspace assignment rules (my.*)
 │   │   └── niri.kdl               # Optional Niri output profile if switching desktops
 │   └── examples/                  # Ready-to-copy host templates
 │       ├── aurora-mac-mini/       # Apple Silicon desktop
@@ -55,25 +62,25 @@ nixos-config/
 ├── pkgs/
 │   └── cosmic-applet-aurora/      # Pure-Rust libcosmic applet suite (SysMon, Control Center, Clipboard, macOS Battery)
 ├── patches/
-│   ├── cosmic-comp/               # PR #3215 blocker fix, frame unblock, hardware DRM CTM, gestures & strict focus
+│   ├── cosmic-comp/               # PR #3215 blocker fix, frame unblock, hardware DRM CTM, gestures, strict focus & workspace assignment
 │   ├── cosmic-files/              # Declarative `submenu` (Share >) support for context_actions
 │   └── cosmic-osd/                # Polkit PAM prompt gating + live Touch ID message rendering (#172)
 ├── modules/
 │   ├── options.nix                # Central `my.*` option declarations
 │   ├── core/
-│   │   ├── common.nix             # Base CLI, fonts, journald, nix-daemon sched, logind, nh, ujust
-│   │   ├── workstation.nix        # Cross-platform desktop plumbing (PipeWire, NM, BT, Firefox, zram)
-│   │   ├── aurora.nix             # Aurora minimal profile, charge-limit polkit, Touch ID FIDO2, SoC temp
+│   │   ├── common.nix             # Base CLI, fonts, VM/workqueue sysctls, journald/coredump, nix gc/optimise, logind, nh, ujust
+│   │   ├── workstation.nix        # Cross-platform desktop plumbing (PipeWire, NM, BT, Firefox, zram, on-demand CUPS)
+│   │   ├── aurora.nix             # Aurora minimal profile, Btrfs noatime/commit=60, charge-limit polkit, Touch ID FIDO2, SoC temp
 │   │   ├── aurora-ambient.nix     # Zero-fork Apple Silicon True Tone (hardware CTM for COSMIC & Niri)
 │   │   └── flatpak.nix            # Declarative Flathub remote + Flatpak app sync
 │   ├── desktop/
-│   │   ├── cosmic.nix             # Native COSMIC 1.12, notch panel, dock, theme, dconf, WindowRules, Share >
+│   │   ├── cosmic.nix             # Native COSMIC 1.12, notch panel, dock, theme, dconf, portals, WindowRules, Share >
 │   │   ├── niri-noctalia.nix      # Alternative self-contained Niri + Noctalia v5 desktop
 │   │   ├── noctalia-config.nix    # Composable Noctalia TOML generator
 │   │   └── switch-cleanup.nix     # Zero-trace user profile cleanup when switching COSMIC <-> Niri+Noctalia
 │   └── profiles/
-│       ├── chrome.nix             # Official Google Chrome (Wayland HiDPI, VA-API, caBLE)
-│       ├── passkeys.nix           # FIDO2 udev + Bitwarden Desktop/CLI + SSH IdentityAgent + extensions
+│       ├── chrome.nix             # Official Google Chrome (Wayland HiDPI, VA-API decode+encode, caBLE, managed policies)
+│       ├── passkeys.nix           # FIDO2 udev + Bitwarden Desktop/CLI + SSH IdentityAgent/ControlMaster + extensions
 │       ├── continuity.nix         # LocalSend, Valent, Tailscale + folder Taildrop, Syncthing, lan-mouse, UxPlay, scrcpy
 │       ├── shell.nix              # starship, atuin, zoxide, fzf, rg, fd, eza, bat, mosh
 │       ├── dev.nix                # Zed, mise + nix-ld, direnv, gh, lazygit, delta, gnupg, userGit
@@ -87,7 +94,7 @@ nixos-config/
     ├── fastfetch/config.jsonc     # Obsidian/Sapphire fastfetch layout
     ├── helix/config.toml          # Writable seed config
     ├── btop/btop.conf             # Writable seed config
-    └── xdg/                       # Launcher cleanup helpers
+    └── xdg/                       # Launcher cleanup & MIME helpers
 ```
 
 ---
@@ -102,12 +109,14 @@ Every host declares only the features it wants inside `hosts/<name>/default.nix`
 | `my.hardware.powerKey` | `"lock" \| "suspend" \| "poweroff" \| "ignore"` | Short power-button action (defaults to `"lock"` on laptops, `"poweroff"` on desktops) |
 | `my.hardware.lidSwitch` | `"suspend" \| "ignore" \| "lock" \| "poweroff"` | Default lid-close action on battery (runtime-overridable in Control Center) |
 | `my.timezone.auto` | `bool` (`true`) | Automatic timezone via `geoclue2` + `systemd-timedated` |
-| `my.desktop.cosmic.enable` | `bool` (`false`) | Native pure-Rust COSMIC 1.12, `cosmic-greeter` Touch ID, `adw-gtk3-dark`, patches & applets |
+| `my.desktop.cosmic.enable` | `bool` (`false`) | Native pure-Rust COSMIC 1.12, `cosmic-greeter` Touch ID, `adw-gtk3-dark`, portals, patches & applets |
 | `my.desktop.cosmic.notchPanel` | `bool` (`false`) | Notch-split top panel (empty center for MacBook camera notch; clock on right wing) |
+| `my.desktop.cosmic.workspaceAssignments` | `[submodule]` (`[]`) | Declarative per-app workspace rules (`appid`, `title`, `workspace`, `workspaceName`, `followFocus`, `enabled`) |
 | `my.desktop.niriNoctalia.enable` | `bool` (`false`) | Alternative Niri + Noctalia v5 desktop (mutually exclusive with `my.desktop.cosmic`) |
 | `my.ambientDisplay.enable` | `bool` (`false`) | Zero-fork Apple Silicon True Tone (hardware DRM `CTM`; brightness handled by `aurora-display-light`) |
-| `my.browsers.chrome.enable` | `bool` (`false`) | Official Google Chrome (native Wayland HiDPI, VA-API, 2-finger swipe, caBLE passkeys) |
-| `my.passkeys.enable` / `.bitwarden.*` | `bool` (`false`) | FIDO2 udev + Bitwarden Desktop (autostart, Touch ID/SSH agent, `SSH_AUTH_SOCK`), `rbw`, extensions |
+| `my.browsers.default` | `"firefox" \| "chrome"` (`"firefox"`) | Default web browser across XDG MIME handlers (`xdg-open`, COSMIC & Niri `mimeapps.list`) |
+| `my.browsers.chrome.enable` | `bool` (`false`) | Official Google Chrome (native Wayland HiDPI, VA-API decode+encode, 2-finger swipe, caBLE passkeys) |
+| `my.passkeys.enable` / `.bitwarden.*` | `bool` (`false`) | FIDO2 udev + Bitwarden Desktop (autostart, Touch ID/SSH agent, `SSH_AUTH_SOCK`, Git SSH multiplexing), `rbw`, extensions |
 | `my.continuity.enable` *(+ 9 sub-toggles)* | `bool` (`false`) | LocalSend, Valent, Tailscale (+ folder Taildrop), Syncthing, `lan-mouse`, UxPlay, `scrcpy`, iOS USB, `rclone` |
 | `my.shell.modern.enable` | `bool` (`false`) | `starship`, `atuin`, `zoxide`, `fzf`, `ripgrep`, `fd`, `eza`, `bat`, `mosh`, `onefetch`, `dysk`, `dust` |
 | `my.dev.enable` *(+ `.zed`, `.mise`, `.tools`, `.gpg`)* | `bool` (`false`) | **Zed**, **`mise`** + `nix-ld` + `nix-direnv`, `gh`, `lazygit`, `delta`, `nixd`, `nixfmt`, `gnupg` |
@@ -142,7 +151,7 @@ Every host declares only the features it wants inside `hosts/<name>/default.nix`
    sudo nixos-rebuild test --flake ~/nixos-config#macbook-pro-m5
    sudo nixos-rebuild switch --flake ~/nixos-config#macbook-pro-m5
    ```
-7. Reboot once—your desktop theme, frosted glass, notch top bar, smart-hide dock, WindowRules, `Share ▸` context actions, GTK3 dark theme, browser policies, and Touch ID greeter all provision automatically. Run **`ujust onboard`** once for one-time logins (Touch ID, Tailscale, `gh`, `atuin`).
+7. Reboot once—your desktop theme, frosted glass, notch top bar, smart-hide dock, WindowRules, workspace assignments, native COSMIC portals, `Share ▸` context actions, GTK3 dark theme, browser policies, and Touch ID greeter all provision automatically. Run **`ujust onboard`** once for one-time logins (Touch ID, Tailscale, `gh`, `atuin`).
 
 ### 2. Adding a Standard Linux PC or Laptop (`x86_64-linux` / `aarch64-linux`)
 
@@ -158,34 +167,50 @@ Every host declares only the features it wants inside `hosts/<name>/default.nix`
 
 ## Day-to-Day Workflow (`ujust`)
 
-Global **`ujust`** runs from **any directory** (backed cleanly by `~/.config/just/justfile`, leaving `~/` spotless):
+Global **`ujust`** runs from **any directory** (backed cleanly by `~/.config/just/justfile`, leaving `~/` spotless) and uses `nixos-elevate` to pick inline `sudo` in terminals or COSMIC's native frosted Touch ID Polkit dialog in GUI/non-TTY runners:
 
 | Command | What It Does |
 | :--- | :--- |
 | `ujust test` | Test local edits without touching GRUB / Stage 2 |
 | `ujust switch` | Build and permanently activate local edits |
-| `ujust update` | Run `sudo aurora-update` (on Macs) or flake update + switch (on PCs), plus `flatpak update` |
+| `ujust update` | Run `aurora-update` (on Macs) or flake update + switch (on PCs), plus `flatpak update` |
 | `ujust rollback` | Roll back to the previous NixOS generation |
 | `ujust onboard` | Interactive first-time machine setup (Touch ID, Tailscale, `gh`, `atuin`) |
 | `ujust status` | One-screen health check (generation, services, Tailscale IP, power, lid mode, SSH agent) |
 | `ujust displays` | List connected monitors, resolutions, refresh rates, scales, and VRR status |
-| `ujust clean` | Prune old Nix generations (keeps last 5 / 7 days) + unused Flatpaks |
+| `ujust clean` | Prune old Nix generations (keeps last 5) + unused Flatpaks |
 | `ujust diff` | Show `git status` and `git diff` in `~/nixos-config` |
 | `ujust boot-macos` | *(Aurora Macs only)* One-time boot into macOS on next restart |
 | `ujust check-hw` | *(Aurora Macs only)* Check power profile, sleep mode, battery thresholds, and AVD VA-API |
 
 ---
 
-## Custom Keybindings (COSMIC)
+## Keybindings & Touchpad Gestures (COSMIC)
 
-In addition to COSMIC's built-in shortcuts (`Super` Launcher, `Super+1..9` switch workspace, `Super+T` Terminal, `Super+F` Files, `Super+Q` close, `Super+G` float, `Super+Y` toggle tiling):
+Cohesive zero-conflict map pairing native COSMIC defaults with macOS ergonomics, `WASD`/`HJKL`/Arrows, and `<` / `>`:
 
-| Shortcut | Action |
+| Input | Action |
 | :--- | :--- |
+| Tap `Super` / `Super + Shift + Space` / `F4` | COSMIC Launcher (Spotlight) |
+| `Super + Space` | App Library |
+| ``Super + ` `` / `F3` | Workspaces Overview (Mission Control) |
+| `Super + Return` / `Super + T` | COSMIC Terminal |
+| `Super + V` | Clipboard History Overlay |
+| `Super + Q` | Close Window |
+| `Super + F` / `Super + Shift + F` | Maximize / Fullscreen |
+| `Super + M` / `Super + G` / `Super + Y` | Minimize / Toggle Float / Toggle Workspace Tiling |
+| `Super + C` / `Super + P` | Stack Windows / Pin (Sticky) Window |
+| `Super + WASD` / `HJKL` / `Arrows` | Focus window strictly within current workspace |
+| `Super + Shift + WASD` / `HJKL` / `Arrows` | Move window within workspace |
+| `Super + Tab` / `Super + Shift + Tab` | Cycle Next / Previous Workspace (loops cleanly) |
+| `Super + ,` (`<`) / `Super + .` (`>`) | Previous / Next Workspace (`Shift` moves window, `Alt` sends silently) |
+| `Super + 1..9` / `0` | Switch to Workspace `1..9` / Last (`Ctrl` moves window, `Alt` sends silently) |
+| `Super + Alt + WASD` / `Arrows` | Focus adjacent monitor (`Super + Ctrl + Alt` migrates workspace) |
 | `Super + Shift + 3` | Instant fullscreen screenshot → `~/Pictures/Screenshots` + copied to clipboard |
 | `Super + Shift + 4` / `5` / `S` | Interactive COSMIC screenshot (region / window / screen) |
 | `Super + Shift + 6` | Screen Recorder (`kooha`) |
-| `Super + Shift + L` | Lock Screen (Touch ID unlock; alongside `Super + Escape`) |
-| `Super + V` | Toggle Clipboard History (`cosmic-applet-clipboard --toggle`) |
-| `F4` (`XF86Search`) | Spotlight-style COSMIC Launcher |
-| `Super + Ctrl + 1..9` | Move focused window to Workspace `1..9` |
+| `Super + Ctrl + Q` / `Super + Escape` | Lock Screen (Touch ID unlock) |
+| **3-Finger Swipe ↑ / ↓** | 1:1 Workspace Switch |
+| **3-Finger Swipe ← / →** | Focus Left / Right Window |
+| **4-Finger Swipe ↑ / ↓** | Open Mission Control Overview / Close Overview or Open Launcher |
+| **4-Finger Swipe ← / →** | Window Switcher (`Alt + Tab`) |
