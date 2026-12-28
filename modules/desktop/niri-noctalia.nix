@@ -796,7 +796,17 @@ in
         # --- mpv hardware decode & XDG default apps ---
         "d %h/.config/mpv 0755 - - -"
         "L+ %h/.config/mpv/mpv.conf - - - - ${mpvConfig}"
-        "L+ %h/.config/mimeapps.list - - - - ${../../dotfiles/xdg/mimeapps.list}"
+        "L+ %h/.config/mimeapps.list - - - - ${
+          if config.my.browsers.default == "chrome" && config.my.browsers.chrome.enable then
+            pkgs.writeText "mimeapps-niri.list" (
+              builtins.replaceStrings
+                [ "firefox.desktop" ]
+                [ "google-chrome.desktop" ]
+                (builtins.readFile ../../dotfiles/xdg/mimeapps.list)
+            )
+          else
+            ../../dotfiles/xdg/mimeapps.list
+        }"
 
         # --- Keep launcher clean (hide daemon/web-UI/TUI entries; apps & CLI remain intact) ---
         "d %h/.local/share/applications 0755 - - -"

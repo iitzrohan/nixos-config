@@ -15,6 +15,45 @@
     desktop.cosmic = {
       enable = true;
       notchPanel = true;
+      # Dynamic workspace layout (auto-creates slots on launch, auto-cleans when closed):
+      #   WS 1: Empty / scratch (Terminal, Files, utilities open on current workspace)
+      #   WS 2: Browsers (Firefox, Chrome)
+      #   WS 3: Harness (Antigravity)
+      #   WS 4: IDEs (Zed, VS Code, JetBrains)
+      #   WS 5: Media & Gaming (Stremio, Steam, mpv)
+      workspaceAssignments = [
+        # Pass-through exceptions (first match wins): keep PiP & Steam toasts/popups in place
+        {
+          appid = ".*";
+          title = "(?i)^picture[- ]in[- ]picture$";
+          followFocus = false;
+        }
+        {
+          appid = "^(?i)steam$";
+          title = "^(notificationtoasts_\\d+_desktop|Sign in to Steam|.*Guard.*|Updating Steam.*)$";
+          followFocus = false;
+        }
+        # WS 2: Browsers
+        {
+          appid = "^(firefox|org\\.mozilla\\.firefox|google-chrome|Google-chrome|com\\.google\\.Chrome)$";
+          workspace = 2;
+        }
+        # WS 3: Harness
+        {
+          appid = "^(?i)antigravity(-app|-hub)?$";
+          workspace = 3;
+        }
+        # WS 4: IDEs
+        {
+          appid = "^(dev\\.zed\\.Zed|zed|code|code-url-handler|vscodium|jetbrains-.*)$";
+          workspace = 4;
+        }
+        # WS 5: Media
+        {
+          appid = "^(?i)(com\\.stremio\\.Stremio|stremio(-shell-ng)?|mpv|steam|spotify|com\\.spotify\\.Client|vlc|org\\.videolan\\.VLC)$";
+          workspace = 5;
+        }
+      ];
     };
     # Alternative Niri + Noctalia v5 desktop:
     # desktop.niriNoctalia = {
@@ -24,7 +63,10 @@
     #   dockMode = "smart";
     # };
 
-    browsers.chrome.enable = true;
+    browsers = {
+      default = "chrome";
+      chrome.enable = true;
+    };
     passkeys.enable = true;
     continuity.enable = true;
     shell.modern.enable = true;

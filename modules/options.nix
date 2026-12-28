@@ -154,9 +154,60 @@ in
         default = false;
         description = "Seed a notch-aware COSMIC top panel (empty center applet zone so widgets split cleanly around a display notch).";
       };
+
+      workspaceAssignments = mkOption {
+        type = types.listOf (
+          types.submodule {
+            options = {
+              appid = mkOption {
+                type = types.str;
+                description = "Regex matching the Wayland app_id or X11 WM_CLASS.";
+              };
+              title = mkOption {
+                type = types.str;
+                default = ".*";
+                description = "Regex matching the window title.";
+              };
+              workspace = mkOption {
+                type = types.nullOr types.ints.positive;
+                default = null;
+                description = "1-based target workspace number (null with null workspaceName acts as a pass-through exception).";
+              };
+              workspaceName = mkOption {
+                type = types.nullOr types.str;
+                default = null;
+                description = "Optional pinned workspace name (upstream pop-os/cosmic-comp#2214 format).";
+              };
+              followFocus = mkOption {
+                type = types.bool;
+                default = true;
+                description = "Switch to the assigned workspace when a matching window opens (false opens silently in the background).";
+              };
+              enabled = mkOption {
+                type = types.bool;
+                default = true;
+                description = "Whether this workspace assignment rule is enabled.";
+              };
+            };
+          }
+        );
+        default = [ ];
+        description = "Declarative per-application workspace assignment rules for cosmic-comp (first match wins).";
+      };
     };
 
-    browsers.chrome.enable = mkEnableOption "Official Google Chrome (native Wayland HiDPI, VA-API, 2-finger macOS swipe, Bluetooth caBLE passkeys)";
+    browsers = {
+      default = mkOption {
+        type = types.enum [
+          "firefox"
+          "chrome"
+        ];
+        default = "firefox";
+        description = "Default web browser for XDG MIME handlers (`xdg-open`, COSMIC/Niri `mimeapps.list`).";
+      };
+
+      chrome.enable = mkEnableOption "Official Google Chrome (native Wayland HiDPI, VA-API, 2-finger macOS swipe, Bluetooth caBLE passkeys)";
+    };
 
     passkeys = {
       enable = mkEnableOption "Cross-platform FIDO2/WebAuthn passkey support (hardware keys + Bitwarden)";

@@ -13,10 +13,18 @@ let
   cfg = config.my.desktop.cosmic;
   cont = config.my.continuity;
 
-  # Auto-derive pinned dock apps from enabled profiles (matching Noctalia's dock list).
+  useChromeDefault = config.my.browsers.default == "chrome" && config.my.browsers.chrome.enable;
+  defaultBrowserDesktop = if useChromeDefault then "google-chrome.desktop" else "firefox.desktop";
+
+  # Auto-derive pinned dock apps from enabled profiles (default browser first).
   dockFavorites =
-    lib.optional config.programs.firefox.enable "firefox"
-    ++ lib.optional config.my.browsers.chrome.enable "google-chrome"
+    (
+      if useChromeDefault then
+        [ "google-chrome" ] ++ lib.optional config.programs.firefox.enable "firefox"
+      else
+        lib.optional config.programs.firefox.enable "firefox"
+        ++ lib.optional config.my.browsers.chrome.enable "google-chrome"
+    )
     ++ lib.optional config.my.antigravity.enable "antigravity-hub"
     ++ lib.optional config.my.dev.zed.enable "dev.zed.Zed"
     ++ [
@@ -349,6 +357,20 @@ let
       ]'';
   };
 
+  # Declarative per-application workspace assignments (watched & hot-reloaded live by
+  # cosmic-comp's 0006-workspace-assignment.patch via com.system76.CosmicSettings.WindowRules).
+  mkWorkspaceRuleRon =
+    r:
+    let
+      wsVal = if r.workspace == null then "None" else "Some(${toString r.workspace})";
+      wsNameVal = if r.workspaceName == null then "None" else "Some(${builtins.toJSON r.workspaceName})";
+    in
+    "    (enabled: ${lib.boolToString r.enabled}, appid: ${builtins.toJSON r.appid}, title: ${builtins.toJSON r.title}, workspace: ${wsVal}, workspace_name: ${wsNameVal}, follow_focus: ${lib.boolToString r.followFocus}),\n";
+
+  workspaceAssignmentRon = pkgs.writeText "cosmic-workspace-assignment" (
+    "[\n" + lib.concatMapStrings mkWorkspaceRuleRon cfg.workspaceAssignments + "]\n"
+  );
+
   # Ensure GTK3 / Electron / Flutter apps (LocalSend, Bitwarden, Antigravity menus) inherit
   # adw-gtk3-dark so COSMIC's `apply_theme_global` CSS variables theme them seamlessly in dark mode.
   gtk3SettingsSeed = pkgs.writeText "cosmic-gtk3-settings.ini" ''
@@ -608,15 +630,15 @@ let
   mimeappsCosmic = pkgs.writeText "mimeapps-cosmic.list" ''
     [Default Applications]
     # Web & HTML
-    x-scheme-handler/http=firefox.desktop
-    x-scheme-handler/https=firefox.desktop
-    x-scheme-handler/about=firefox.desktop
-    x-scheme-handler/unknown=firefox.desktop
-    text/html=firefox.desktop
-    application/xhtml+xml=firefox.desktop
+    x-scheme-handler/http=${defaultBrowserDesktop}
+    x-scheme-handler/https=${defaultBrowserDesktop}
+    x-scheme-handler/about=${defaultBrowserDesktop}
+    x-scheme-handler/unknown=${defaultBrowserDesktop}
+    text/html=${defaultBrowserDesktop}
+    application/xhtml+xml=${defaultBrowserDesktop}
 
-    # Documents & PDF (native COSMIC Reader / Firefox fallback)
-    application/pdf=com.system76.CosmicReader.desktop;firefox.desktop
+    # Documents & PDF (native COSMIC Reader / default browser fallback)
+    application/pdf=com.system76.CosmicReader.desktop;${defaultBrowserDesktop}
 
     # Folders
     inode/directory=com.system76.CosmicFiles.desktop
@@ -750,6 +772,7 @@ in
                     ../../patches/cosmic-comp/0003-kms-hardware-color-temperature.patch
                     ../../patches/cosmic-comp/0004-touchpad-3finger-and-4finger-gestures.patch
                     ../../patches/cosmic-comp/0005-focus-no-workspace-spillover.patch
+                    ../../patches/cosmic-comp/0006-workspace-assignment.patch
                   ];
                 })
               else
@@ -874,6 +897,8 @@ in
             "d %h/Pictures/Screenshots 0755 - - -"
             "d %h/.config/cosmic/com.system76.CosmicFiles/v1 0755 - - -"
             "L+ %h/.config/cosmic/com.system76.CosmicFiles/v1/context_actions - - - - ${cosmicContextActions}"
+            "d %h/.config/cosmic/com.system76.CosmicSettings.WindowRules/v1 0755 - - -"
+            "L+ %h/.config/cosmic/com.system76.CosmicSettings.WindowRules/v1/workspace_assignment - - - - ${workspaceAssignmentRon}"
 
             # Profile-derived pinned dock apps (writable seed)
             "d %h/.config/cosmic/com.system76.CosmicAppList/v1 0755 - - -"

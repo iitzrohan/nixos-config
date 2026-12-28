@@ -1,0 +1,513 @@
+diff --git a/src/config/mod.rs b/src/config/mod.rs
+index f7f636c..b55cada 100644
+--- a/src/config/mod.rs
++++ b/src/config/mod.rs
+@@ -60,6 +60,46 @@ use cosmic_comp_config::{
+ pub use key_bindings::{Action, PrivateAction};
+ use types::WlXkbConfig;
+ 
++fn default_rule_enabled() -> bool {
++    true
++}
++
++fn default_rule_title() -> String {
++    ".*".to_string()
++}
++
++fn default_rule_follow_focus() -> bool {
++    true
++}
++
++/// Declarative per-application workspace assignment rule stored under
++/// `com.system76.CosmicSettings.WindowRules/v1/workspace_assignment`.
++#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
++pub struct WorkspaceAssignmentRule {
++    #[serde(default = "default_rule_enabled")]
++    pub enabled: bool,
++    pub appid: String,
++    #[serde(default = "default_rule_title")]
++    pub title: String,
++    /// Optional 1-based workspace number (auto-creates dynamic workspaces up to this slot).
++    /// When both `workspace` and `workspace_name` are None, matches act as an explicit
++    /// pass-through so popups/PiP/toasts stay on the current workspace.
++    #[serde(default)]
++    pub workspace: Option<usize>,
++    /// Optional pinned workspace name (compatible with upstream pop-os/cosmic-comp#2214).
++    #[serde(default)]
++    pub workspace_name: Option<String>,
++    /// Switch to the assigned workspace when a matching window maps.
++    #[serde(default = "default_rule_follow_focus")]
++    pub follow_focus: bool,
++}
++
++fn load_workspace_assignments(config: &cosmic_config::Config) -> Vec<WorkspaceAssignmentRule> {
++    config
++        .get::<Vec<WorkspaceAssignmentRule>>("workspace_assignment")
++        .unwrap_or_default()
++}
++
+ #[derive(Debug)]
+ pub struct Config {
+     pub dynamic_conf: DynamicConfig,
+@@ -72,6 +112,8 @@ pub struct Config {
+     pub shortcuts: Shortcuts,
+     // Tiling exceptions from `com.system76.CosmicSettings.WindowRules`
+     pub tiling_exceptions: Vec<ApplicationException>,
++    /// Workspace assignments from `com.system76.CosmicSettings.WindowRules`
++    pub workspace_assignments: Vec<WorkspaceAssignmentRule>,
+     /// System actions from `com.system76.CosmicSettings.Shortcuts`
+     pub system_actions: BTreeMap<shortcuts::action::System, String>,
+     /// Hardware display color temperature in Kelvin (1500..=6500, 6500 = neutral)
+@@ -303,6 +345,7 @@ impl Config {
+         let window_rules_context =
+             window_rules::context().expect("Failed to load window rules config");
+         let tiling_exceptions = window_rules::tiling_exceptions(&window_rules_context);
++        let workspace_assignments = load_workspace_assignments(&window_rules_context);
+ 
+         match cosmic_config::calloop::ConfigWatchSource::new(&window_rules_context) {
+             Ok(source) => {
+@@ -316,6 +359,13 @@ impl Config {
+                                     state.common.config.tiling_exceptions.iter(),
+                                 );
+                             }
++                            "workspace_assignment" => {
++                                let new_assignments = load_workspace_assignments(&config);
++                                state.common.config.workspace_assignments = new_assignments;
++                                state.common.shell.write().update_workspace_assignments(
++                                    state.common.config.workspace_assignments.iter(),
++                                );
++                            }
+                             _ => (),
+                         }
+                     }
+@@ -359,6 +409,7 @@ impl Config {
+             shortcuts,
+             system_actions,
+             tiling_exceptions,
++            workspace_assignments,
+             color_temperature,
+         }
+     }
+diff --git a/src/shell/layout/mod.rs b/src/shell/layout/mod.rs
+index 6c50dff..64efde5 100644
+--- a/src/shell/layout/mod.rs
++++ b/src/shell/layout/mod.rs
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ 
++use crate::config::WorkspaceAssignmentRule;
+ use cosmic_settings_config::{shortcuts::action::Orientation, window_rules::ApplicationException};
+ use regex::{Regex, RegexSet};
+ use smithay::{
+@@ -100,3 +101,100 @@ pub fn has_floating_exception(exceptions: &TilingExceptions, window: &CosmicSurf
+ 
+     false
+ }
++
++#[derive(Debug, Clone)]
++pub enum WorkspaceTarget {
++    Current,
++    Index(usize),
++    Name(String),
++}
++
++#[derive(Debug, Clone)]
++pub struct MatchedWorkspaceAssignment {
++    pub target: WorkspaceTarget,
++    pub follow_focus: bool,
++}
++
++#[derive(Debug, Clone)]
++struct CompiledWorkspaceAssignment {
++    app_id: Regex,
++    title: Regex,
++    target: WorkspaceTarget,
++    follow_focus: bool,
++}
++
++#[derive(Debug, Clone, Default)]
++pub struct WorkspaceAssignments {
++    assignments: Vec<CompiledWorkspaceAssignment>,
++}
++
++impl WorkspaceAssignments {
++    pub fn new<'a, I>(rules: I) -> Self
++    where
++        I: Iterator<Item = &'a WorkspaceAssignmentRule>,
++    {
++        let assignments = rules
++            .filter(|rule| rule.enabled)
++            .filter_map(|rule| {
++                let app_id = match Regex::new(&rule.appid) {
++                    Ok(r) => r,
++                    Err(e) => {
++                        warn!("Invalid workspace_assignment appid regex '{}': {}", rule.appid, e);
++                        return None;
++                    }
++                };
++                let title = match Regex::new(&rule.title) {
++                    Ok(r) => r,
++                    Err(e) => {
++                        warn!("Invalid workspace_assignment title regex '{}': {}", rule.title, e);
++                        return None;
++                    }
++                };
++                let target = if let Some(name) = rule
++                    .workspace_name
++                    .as_deref()
++                    .map(str::trim)
++                    .filter(|s| !s.is_empty())
++                {
++                    WorkspaceTarget::Name(name.to_string())
++                } else if let Some(idx) = rule.workspace.filter(|&i| i >= 1) {
++                    WorkspaceTarget::Index(idx)
++                } else {
++                    WorkspaceTarget::Current
++                };
++                Some(CompiledWorkspaceAssignment {
++                    app_id,
++                    title,
++                    target,
++                    follow_focus: rule.follow_focus,
++                })
++            })
++            .collect();
++
++        Self { assignments }
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.assignments.is_empty()
++    }
++}
++
++pub fn get_workspace_assignment(
++    assignments: &WorkspaceAssignments,
++    window: &CosmicSurface,
++) -> Option<MatchedWorkspaceAssignment> {
++    if assignments.assignments.is_empty() {
++        return None;
++    }
++    let app_id = window.app_id();
++    let title = window.title();
++
++    assignments
++        .assignments
++        .iter()
++        .find(|a| a.app_id.is_match(&app_id) && a.title.is_match(&title))
++        .map(|a| MatchedWorkspaceAssignment {
++            target: a.target.clone(),
++            follow_focus: a.follow_focus,
++        })
++}
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+index be53df4..19592b0 100644
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -2,7 +2,7 @@ use calloop::LoopHandle;
+ use focus::target::WindowGroup;
+ use grabs::{MenuAlignment, SeatMoveGrabState};
+ use indexmap::IndexMap;
+-use layout::TilingExceptions;
++use layout::{TilingExceptions, WorkspaceAssignments};
+ use std::{
+     collections::HashMap,
+     sync::{Mutex, atomic::Ordering},
+@@ -74,11 +74,11 @@ use smithay::{
+     },
+     xwayland::X11Surface,
+ };
+-use tracing::error;
++use tracing::{error, warn};
+ 
+ use crate::{
+     backend::render::animations::spring::{Spring, SpringParams},
+-    config::Config,
++    config::{Config, WorkspaceAssignmentRule},
+     utils::{prelude::*, quirks::WORKSPACE_OVERVIEW_NAMESPACE},
+     wayland::{
+         handlers::{
+@@ -312,6 +312,7 @@ pub struct Shell {
+     zoom_state: Option<ZoomState>,
+     appearance_conf: AppearanceConfig,
+     tiling_exceptions: TilingExceptions,
++    workspace_assignments: WorkspaceAssignments,
+     pending_focus_overrides: Vec<PendingFocusOverride>,
+ 
+     #[cfg(feature = "debug")]
+@@ -669,6 +670,7 @@ impl WorkspaceSet {
+         &mut self,
+         state: &mut WorkspaceUpdateGuard<State>,
+         xdg_activation_state: &XdgActivationState,
++        preserve_empty_gaps: bool,
+     ) {
+         // add empty at the end, if necessary
+         if self
+@@ -681,6 +683,19 @@ impl WorkspaceSet {
+ 
+         // remove other empty workspaces
+         let len = self.workspaces.len();
++        let last_needed = self
++            .workspaces
++            .iter()
++            .enumerate()
++            .rev()
++            .find(|(i, w)| !w.can_auto_remove(xdg_activation_state) || *i == self.active)
++            .map(|(i, _)| i)
++            .unwrap_or(0);
++        let need_trailing_empty = self
++            .workspaces
++            .get(last_needed)
++            .is_some_and(|w| !w.is_empty() || w.pinned);
++
+         let kept: Vec<bool> = self
+             .workspaces
+             .iter()
+@@ -692,10 +707,18 @@ impl WorkspaceSet {
+                         .get(i - 1)
+                         .is_some_and(|w| w.is_empty() && !w.pinned);
+                 let keep = if workspace.can_auto_remove(xdg_activation_state) {
+-                    // Keep empty workspace if it's active, or it's the last workspace,
+-                    // and the previous worspace is not both active and empty.
+-                    i == self.active
+-                        || (i == len - 1 && !(i == self.active + 1 && previous_is_empty))
++                    if preserve_empty_gaps {
++                        // Preserve slot numbering up to the highest occupied/active workspace
++                        // while still auto-cleaning any trailing empty workspaces once closed.
++                        i == self.active
++                            || i < last_needed
++                            || (i == len - 1 && need_trailing_empty)
++                    } else {
++                        // Keep empty workspace if it's active, or it's the last workspace,
++                        // and the previous worspace is not both active and empty.
++                        i == self.active
++                            || (i == len - 1 && !(i == self.active + 1 && previous_is_empty))
++                    }
+                 } else {
+                     true
+                 };
+@@ -863,6 +886,7 @@ pub struct Workspaces {
+     appearance: AppearanceConfig,
+     // Persisted workspace to add on first `output_add`
+     persisted_workspaces: Vec<PinnedWorkspace>,
++    preserve_empty_gaps: bool,
+ }
+ 
+ impl Workspaces {
+@@ -877,6 +901,35 @@ impl Workspaces {
+             theme,
+             appearance: config.cosmic_conf.appearance_settings,
+             persisted_workspaces: config.cosmic_conf.pinned_workspaces.clone(),
++            preserve_empty_gaps: !config.workspace_assignments.is_empty(),
++        }
++    }
++
++    pub fn ensure_workspace_at(
++        &mut self,
++        output: &Output,
++        idx: usize,
++        workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
++    ) -> Option<WorkspaceHandle> {
++        match self.mode {
++            WorkspaceMode::OutputBound => {
++                let set = self.sets.get_mut(output)?;
++                while set.workspaces.len() <= idx {
++                    set.add_empty_workspace(workspace_state);
++                }
++                set.workspaces.get(idx).map(|w| w.handle)
++            }
++            WorkspaceMode::Global => {
++                for set in self.sets.values_mut() {
++                    while set.workspaces.len() <= idx {
++                        set.add_empty_workspace(workspace_state);
++                    }
++                }
++                self.sets
++                    .get(output)
++                    .and_then(|set| set.workspaces.get(idx))
++                    .map(|w| w.handle)
++            }
+         }
+     }
+ 
+@@ -1308,6 +1361,19 @@ impl Workspaces {
+                 let len = self.sets[0].workspaces.len();
+                 let mut active = self.sets[0].active;
+                 let mut keep = vec![true; len];
++                let last_needed = (0..len)
++                    .rev()
++                    .find(|&i| {
++                        i == active
++                            || self
++                                .sets
++                                .values()
++                                .any(|s| !s.workspaces[i].can_auto_remove(xdg_activation_state))
++                    })
++                    .unwrap_or(0);
++                let need_trailing_empty = self.sets.values().any(|s| {
++                    !s.workspaces[last_needed].is_empty() || s.workspaces[last_needed].pinned
++                });
+                 // false-positive: we iterate over multiple sets
+                 #[allow(clippy::needless_range_loop)]
+                 for i in 0..len {
+@@ -1316,7 +1382,16 @@ impl Workspaces {
+                         .values()
+                         .any(|s| !s.workspaces[i].can_auto_remove(xdg_activation_state));
+ 
+-                    if !has_windows && i != active && i != len - 1 {
++                    let should_remove = if self.preserve_empty_gaps {
++                        !has_windows
++                            && i != active
++                            && i > last_needed
++                            && !(i == len - 1 && need_trailing_empty)
++                    } else {
++                        !has_windows && i != active && i != len - 1
++                    };
++
++                    if should_remove {
+                         for workspace in self.sets.values().map(|s| &s.workspaces[i]) {
+                             workspace_state.remove_workspace(workspace.handle);
+                         }
+@@ -1340,8 +1415,9 @@ impl Workspaces {
+                 }
+             }
+             WorkspaceMode::OutputBound => {
++                let preserve_gaps = self.preserve_empty_gaps;
+                 for set in self.sets.values_mut() {
+-                    set.ensure_last_empty(workspace_state, xdg_activation_state);
++                    set.ensure_last_empty(workspace_state, xdg_activation_state, preserve_gaps);
+                 }
+             }
+         }
+@@ -1733,6 +1809,8 @@ impl Shell {
+         let theme = cosmic::theme::system_preference();
+ 
+         let tiling_exceptions = layout::TilingExceptions::new(config.tiling_exceptions.iter());
++        let workspace_assignments =
++            layout::WorkspaceAssignments::new(config.workspace_assignments.iter());
+ 
+         Shell {
+             workspaces: Workspaces::new(config, theme.clone()),
+@@ -1756,6 +1834,7 @@ impl Shell {
+             appearance_conf: config.cosmic_conf.appearance_settings,
+             zoom_state: None,
+             tiling_exceptions,
++            workspace_assignments,
+             pending_focus_overrides: Vec::new(),
+ 
+             #[cfg(feature = "debug")]
+@@ -3042,16 +3121,68 @@ impl Shell {
+                 Some((handle, parent_output, anchor))
+             });
+ 
+-        let (workspace_handle, mut output, parent_geometry) = match parent_placement {
+-            Some(placement) => placement,
+-            None => {
+-                let handle = match pending_activation {
+-                    Some(ActivationContext::Workspace(handle)) => Some(handle),
+-                    _ => None,
+-                };
+-                (handle, output.unwrap_or_else(|| seat.active_output()), None)
+-            }
+-        };
++        let (workspace_handle, mut output, parent_geometry, follow_assigned) =
++            match parent_placement {
++                Some((handle, output, anchor)) => (handle, output, anchor, false),
++                None => {
++                    let activation_handle = match pending_activation {
++                        Some(ActivationContext::Workspace(handle)) => Some(handle),
++                        _ => None,
++                    };
++                    let target_output = output.unwrap_or_else(|| seat.active_output());
++
++                    if !should_be_sticky
++                        && !layout::is_dialog(&window)
++                        && let Some(assigned) = layout::get_workspace_assignment(
++                            &self.workspace_assignments,
++                            &window,
++                        )
++                    {
++                        match assigned.target {
++                            layout::WorkspaceTarget::Current => {
++                                (activation_handle, target_output, None, false)
++                            }
++                            layout::WorkspaceTarget::Name(ref target_name) => {
++                                let found = self
++                                    .workspaces
++                                    .spaces()
++                                    .find(|ws| ws.name.as_deref() == Some(target_name.as_str()))
++                                    .map(|ws| (ws.handle, ws.output.clone()));
++                                if let Some((h, ws_out)) = found {
++                                    (Some(h), ws_out, None, assigned.follow_focus)
++                                } else {
++                                    warn!(
++                                        "Assigned workspace name '{}' not found for appid='{}' title='{}'",
++                                        target_name,
++                                        window.app_id(),
++                                        window.title()
++                                    );
++                                    (activation_handle, target_output, None, false)
++                                }
++                            }
++                            layout::WorkspaceTarget::Index(ws_num) => {
++                                // Ensure dynamic workspaces exist up to 1-based `ws_num` (capped at 10).
++                                let target_idx = ws_num.saturating_sub(1).min(9);
++                                let mut ws_guard = workspace_state.update();
++                                let handle = self.workspaces.ensure_workspace_at(
++                                    &target_output,
++                                    target_idx,
++                                    &mut ws_guard,
++                                );
++                                drop(ws_guard);
++                                (
++                                    handle.or(activation_handle),
++                                    target_output,
++                                    None,
++                                    assigned.follow_focus,
++                                )
++                            }
++                        }
++                    } else {
++                        (activation_handle, target_output, None, false)
++                    }
++                }
++            };
+ 
+         // this is beyond stupid, just to make the borrow checker happy
+         let workspace = if let Some(handle) = workspace_handle.filter(|handle| {
+@@ -3070,6 +3201,20 @@ impl Shell {
+             output = workspace.output.clone();
+         }
+ 
++        if follow_assigned
++            && !should_be_minimized
++            && let Some(handle) = workspace_handle
++            && let Some(target_idx) = self.workspaces.idx_for_handle(&output, &handle)
++        {
++            let mut ws_guard = workspace_state.update();
++            let _ = self.activate(
++                &output,
++                target_idx,
++                WorkspaceDelta::new_shortcut(),
++                &mut ws_guard,
++            );
++        }
++
+         let active_handle = self.active_space(&output).unwrap().handle;
+         let modal_anchor = parent_geometry.map(|geometry| geometry.to_local(&output));
+         let workspace = if let Some(handle) = workspace_handle.filter(|handle| {
+@@ -5284,6 +5429,14 @@ impl Shell {
+         self.tiling_exceptions = layout::TilingExceptions::new(exceptions);
+     }
+ 
++    pub fn update_workspace_assignments<'a, I>(&mut self, assignments: I)
++    where
++        I: Iterator<Item = &'a WorkspaceAssignmentRule>,
++    {
++        self.workspace_assignments = layout::WorkspaceAssignments::new(assignments);
++        self.workspaces.preserve_empty_gaps = !self.workspace_assignments.is_empty();
++    }
++
+     pub fn take_presentation_feedback(
+         &self,
+         output: &Output,

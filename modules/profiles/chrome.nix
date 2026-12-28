@@ -52,16 +52,18 @@ in
     environment.systemPackages = [ chromePkg ];
 
     # Managed policies shared cleanly with /etc/opt/chrome/policies/managed/.
+    # Note: `programs.chromium.extraOpts` is raw `types.attrs` serialized directly to JSON,
+    # so values must be plain Nix literals (never `lib.mkDefault`).
     programs.chromium = {
       enable = true;
       extraOpts = {
-        MetricsReportingEnabled = lib.mkDefault false;
-        DefaultBrowserSettingEnabled = lib.mkDefault false;
-        PromotionalTabsEnabled = lib.mkDefault false;
-        BackgroundModeEnabled = lib.mkDefault false;
-        BrowserSignin = lib.mkDefault 1;
-        HardwareAccelerationModeEnabled = lib.mkDefault true;
-        AutofillCreditCardEnabled = lib.mkDefault false;
+        MetricsReportingEnabled = false;
+        DefaultBrowserSettingEnabled = false;
+        PromotionalTabsEnabled = false;
+        BackgroundModeEnabled = false;
+        BrowserSignin = 1;
+        HardwareAccelerationModeEnabled = true;
+        AutofillCreditCardEnabled = false;
       };
     };
   };

@@ -153,7 +153,7 @@ in
             "nngceckbapebfimnlniiiahkandclblb" # Bitwarden Password Manager
           ];
           extraOpts = {
-            PasswordManagerEnabled = lib.mkDefault false;
+            PasswordManagerEnabled = false;
           };
         };
 
