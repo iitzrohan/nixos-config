@@ -785,6 +785,20 @@ in
     services.desktopManager.cosmic.enable = true;
     services.displayManager.cosmic-greeter.enable = true;
 
+    # Ensure COSMIC's native pure-Rust portal (FileChooser, Screenshot, ScreenCast, Settings,
+    # Access, RemoteDesktop) wins over `/etc/xdg/xdg-desktop-portal/portals.conf` (`default=gtk`
+    # from Aurora's flatpak module), keeping `gtk` only as fallback for Print/AppChooser/Inhibit.
+    xdg.portal.config.cosmic = {
+      default = [
+        "cosmic"
+        "gtk"
+      ];
+      "org.freedesktop.impl.portal.Secret" = [
+        "oo7-portal"
+        "gnome-keyring"
+      ];
+    };
+
     # Declarative system dconf dark-theme defaults so Electron, Flutter, GTK3, and portal-aware
     # apps start in Obsidian dark mode on very first boot of any fresh machine.
     programs.dconf = {
