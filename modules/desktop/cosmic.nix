@@ -745,6 +745,15 @@ in
                     prev;
               in
               appletPkgs.callPackage ../../pkgs/cosmic-applet-aurora/package.nix { };
+            cosmic-applets =
+              if lib.versionOlder prev.cosmic-applets.version "1.13.0" then
+                prev.cosmic-applets.overrideAttrs (old: {
+                  patches = (old.patches or [ ]) ++ [
+                    ../../patches/cosmic-applets/0001-app-list-fix-duplicate-drag-icon.patch
+                  ];
+                })
+              else
+                prev.cosmic-applets;
             cosmic-files =
               if lib.versionOlder prev.cosmic-files.version "1.13.0" then
                 prev.cosmic-files.overrideAttrs (old: {

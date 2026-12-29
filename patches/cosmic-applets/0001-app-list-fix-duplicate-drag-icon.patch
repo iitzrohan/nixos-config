@@ -1,0 +1,179 @@
+diff --git a/cosmic-app-list/src/app.rs b/cosmic-app-list/src/app.rs
+index 7267f0f..361ce76 100755
+--- a/cosmic-app-list/src/app.rs
++++ b/cosmic-app-list/src/app.rs
+@@ -318,7 +318,10 @@ impl DockItem {
+ 
+         let path = desktop_info.path.clone();
+         let icon_button = if dnd_source_enabled && interaction_enabled {
+-            DndSource::with_id(icon_button, cosmic::widget::Id::new("asdfasdfadfs"))
++            DndSource::with_id(
++                icon_button,
++                cosmic::widget::Id::new(format!("dock-item-dnd-{}", *id)),
++            )
+                 .window(window_id)
+                 .drag_icon(move |_| {
+                     (
+@@ -421,41 +424,11 @@ pub enum Message {
+     Surface(surface::Action<Message>),
+ }
+ 
+-fn index_in_list(
+-    mut list_len: usize,
+-    item_size: f32,
+-    divider_size: f32,
+-    existing_preview: Option<usize>,
+-    pos_in_list: f32,
+-) -> usize {
+-    if existing_preview.is_some() {
+-        list_len += 1;
+-    }
+-
+-    let index = if (list_len == 0) || (pos_in_list < item_size / 2.0) {
++fn index_in_list(list_len: usize, item_size: f32, divider_size: f32, pos_in_list: f32) -> usize {
++    if (list_len == 0) || (pos_in_list < item_size / 2.0) {
+         0
+     } else {
+-        let mut i = 1;
+-        let mut pos = item_size / 2.0;
+-        while i < list_len {
+-            let next_pos = pos + item_size + divider_size;
+-            if pos < pos_in_list && pos_in_list < next_pos {
+-                break;
+-            }
+-            pos = next_pos;
+-            i += 1;
+-        }
+-        i
+-    };
+-
+-    if let Some(existing_preview) = existing_preview {
+-        if index >= existing_preview {
+-            index.saturating_sub(1)
+-        } else {
+-            index
+-        }
+-    } else {
+-        index
++        (pos_in_list / (item_size + divider_size)) as usize
+     }
+ }
+ 
+@@ -1139,21 +1112,18 @@ impl cosmic::Application for CosmicAppList {
+                 }
+             }
+             Message::DragFinished => {
+-                if let Some((_, mut toplevel_group, _, _pinned_pos)) = self.dnd_source.take() {
++                if let Some((_, mut toplevel_group, _, pinned_pos)) = self.dnd_source.take() {
+                     if self.dnd_offer.take().is_some() {
+-                        if let Some((_, toplevel_group, _, pinned_pos)) = self.dnd_source.as_ref() {
+-                            let mut pos = 0;
+-                            self.pinned_list.retain_mut(|pinned| {
+-                                let matched_id =
+-                                    pinned.desktop_info.id() == toplevel_group.desktop_info.id();
+-                                let pinned_match =
+-                                    pinned_pos.is_some_and(|pinned_pos| pinned_pos == pos);
+-                                let ret = !matched_id || pinned_match;
+-
+-                                pos += 1;
+-                                ret
+-                            });
+-                        }
++                        let mut pos = 0;
++                        self.pinned_list.retain_mut(|pinned| {
++                            let matched_id =
++                                pinned.desktop_info.id() == toplevel_group.desktop_info.id();
++                            let pinned_match = pinned_pos.is_some_and(|p| p == pos);
++                            let ret = !matched_id || pinned_match;
++
++                            pos += 1;
++                            ret
++                        });
+                     }
+ 
+                     if !self
+@@ -1177,7 +1147,7 @@ impl cosmic::Application for CosmicAppList {
+                     PanelAnchor::Left | PanelAnchor::Right => y as f32,
+                 };
+                 let num_pinned = self.pinned_list.len();
+-                let index = index_in_list(num_pinned, item_size as f32, 4.0, None, pos_in_list);
++                let index = index_in_list(num_pinned, item_size as f32, 4.0, pos_in_list);
+                 self.dnd_offer = Some(DndOffer {
+                     preview_index: index,
+                     ..DndOffer::default()
+@@ -1199,13 +1169,7 @@ impl cosmic::Application for CosmicAppList {
+                     PanelAnchor::Left | PanelAnchor::Right => y as f32,
+                 };
+                 let num_pinned = self.pinned_list.len();
+-                let index = index_in_list(
+-                    num_pinned,
+-                    item_size as f32,
+-                    4.0,
+-                    self.dnd_offer.as_ref().map(|o| o.preview_index),
+-                    pos_in_list,
+-                );
++                let index = index_in_list(num_pinned, item_size as f32, 4.0, pos_in_list);
+                 if let Some(o) = self.dnd_offer.as_mut() {
+                     o.preview_index = index;
+                 }
+@@ -1245,6 +1209,7 @@ impl cosmic::Application for CosmicAppList {
+             Message::DndDropFinished => {
+                 // we actually should have the data already, if not, we probably shouldn't do
+                 // anything anyway
++                self.dnd_source = None;
+                 if let Some((mut dock_item, index)) = self
+                     .dnd_offer
+                     .take()
+@@ -1255,12 +1220,18 @@ impl cosmic::Application for CosmicAppList {
+                     if let Some((pos, is_pinned)) = self
+                         .active_list
+                         .iter()
+-                        .position(|de| de.original_app_id == dock_item.original_app_id)
++                        .position(|de| {
++                            de.original_app_id == dock_item.original_app_id
++                                || de.desktop_info.id() == dock_item.desktop_info.id()
++                        })
+                         .map(|pos| (pos, false))
+                         .or_else(|| {
+                             self.pinned_list
+                                 .iter()
+-                                .position(|de| de.original_app_id == dock_item.original_app_id)
++                                .position(|de| {
++                                    de.original_app_id == dock_item.original_app_id
++                                        || de.desktop_info.id() == dock_item.desktop_info.id()
++                                })
+                                 .map(|pos| (pos, true))
+                         })
+                     {
+@@ -1744,6 +1715,16 @@ impl cosmic::Application for CosmicAppList {
+         } else {
+             0
+         };
++        let curr_dragging: Option<(String, String)> = self
++            .dnd_offer
++            .as_ref()
++            .and_then(|dnd_offer| dnd_offer.dock_item.as_ref())
++            .map(|dock_item| {
++                (
++                    dock_item.original_app_id.clone(),
++                    dock_item.desktop_info.id().to_string(),
++                )
++            });
+         let favorites: Vec<_> = self
+             .pinned_list
+             .iter()
+@@ -1760,6 +1741,14 @@ impl cosmic::Application for CosmicAppList {
+         let mut favorites: Vec<_> = favorites[favorite_to_remove..]
+             .iter()
+             .rev()
++            // If dnd_offer is Some, hide the dragged favorite icon here so it isn't rendered twice
++            // when the preview is inserted at the cursor position below (upstream 6859d8ba).
++            .filter(|dock_item| {
++                curr_dragging.as_ref().is_none_or(|(orig_id, desktop_id)| {
++                    orig_id != &dock_item.original_app_id
++                        && desktop_id != dock_item.desktop_info.id()
++                })
++            })
+             .map(|dock_item| {
+                 let filtered_is_focused = dock_item
+                     .toplevels
