@@ -25,6 +25,7 @@ local hasAppleAirdrop = false
 local hasSyncthing = false
 local hasAirplay = false
 local hasLanMouse = false
+local hasRustDesk = false
 local hasLocalSend = false
 local localSendBin = "localsend_app"
 local hasValent = false
@@ -69,6 +70,7 @@ local appleAirdropBusy = false
 local syncthingOn = false
 local airplayOn = false
 local lanMouseOn = false
+local rustDeskOn = false
 local sshAgentActive = false
 local auroraFidoActive = false
 local connectPolling = false
@@ -141,6 +143,7 @@ local function detectCapabilities()
   hasSyncthing = noctalia.commandExists("syncthing")
   hasAirplay = noctalia.commandExists("uxplay")
   hasLanMouse = noctalia.commandExists("lan-mouse")
+  hasRustDesk = noctalia.commandExists("rustdesk")
   if noctalia.commandExists("localsend_app") then
     hasLocalSend = true
     localSendBin = "localsend_app"
@@ -159,6 +162,7 @@ local function detectCapabilities()
     or hasSyncthing
     or hasAirplay
     or hasLanMouse
+    or hasRustDesk
     or hasLocalSend
     or hasValent
     or hasAndroidMirror
@@ -368,9 +372,10 @@ local function pollConnectState()
       if hasSyncthing then 'st=$(systemctl --user is-active syncthing.service 2>/dev/null || true)' else 'st=""',
       if hasAirplay then 'ap=$(systemctl --user is-active uxplay-airplay.service 2>/dev/null || true)' else 'ap=""',
       if hasLanMouse then 'lm=$(systemctl --user is-active lan-mouse.service 2>/dev/null || true)' else 'lm=""',
+      if hasRustDesk then 'rd=$(systemctl is-active rustdesk.service 2>/dev/null || true)' else 'rd=""',
       if hasBitwarden then 'sa=$([ -S "$HOME/.bitwarden-ssh-agent.sock" ] && echo active || echo off)' else 'sa=""',
       if hasAuroraFido then 'fi=$(systemctl is-active aurora-fido.service 2>/dev/null || true)' else 'fi=""',
-      'printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n" "$ts_ip" "$ts_st" "$ad_v" "$ad_r" "$st" "$ap" "$lm" "$sa" "$fi"',
+      'printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n" "$ts_ip" "$ts_st" "$ad_v" "$ad_r" "$st" "$ap" "$lm" "$rd" "$sa" "$fi"',
     }, "; "),
   }
 
@@ -388,8 +393,9 @@ local function pollConnectState()
       syncthingOn = (lines[5] == "active")
       airplayOn = (lines[6] == "active")
       lanMouseOn = (lines[7] == "active")
-      sshAgentActive = (lines[8] == "active")
-      auroraFidoActive = (lines[9] == "active")
+      rustDeskOn = (lines[8] == "active")
+      sshAgentActive = (lines[9] == "active")
+      auroraFidoActive = (lines[10] == "active")
     end
     render()
   end)
@@ -502,6 +508,9 @@ local function activeConnectCount(): number
     n += 1
   end
   if lanMouseOn then
+    n += 1
+  end
+  if rustDeskOn then
     n += 1
   end
   return n
@@ -728,6 +737,24 @@ local function buildConnectSections(): { UiNode }
       lanMouseOn,
       "onToggleLanMouse",
       cfgBtn
+    ))
+  end
+
+  if hasRustDesk then
+    local guiBtn = ui.button({
+      text = "GUI",
+      variant = "ghost",
+      controlSize = "sm",
+      tooltip = "Open RustDesk remote desktop client",
+      onClick = "onOpenRustDesk",
+    })
+    pushServiceRow(toggleRow(
+      "device-desktop",
+      "RustDesk",
+      if rustDeskOn then "Ready for incoming remote access" else "Off (0% RAM · outgoing always works)",
+      rustDeskOn,
+      "onToggleRustDesk",
+      guiBtn
     ))
   end
 
@@ -1252,6 +1279,25 @@ end
 function onOpenLanMouse()
   panel.close()
   noctalia.runAsync({ "lan-mouse" })
+end
+
+function onToggleRustDesk(value)
+  local wantOn = (value == "true")
+  rustDeskOn = wantOn
+  render()
+  local action = if wantOn then "start" else "stop"
+  noctalia.runAsync({ "systemctl", action, "rustdesk.service" }, function()
+    noctalia.osd.show("device-desktop", if wantOn then "RustDesk Incoming On" else "RustDesk Incoming Off", {
+      inactive = not wantOn,
+    })
+    pollConnectState()
+    notifyBarRefresh()
+  end)
+end
+
+function onOpenRustDesk()
+  panel.close()
+  noctalia.runAsync({ "rustdesk" })
 end
 
 function onLaunchLocalSend()

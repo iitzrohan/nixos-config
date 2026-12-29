@@ -20,6 +20,7 @@ let
     || cont.lanMouse.enable
     || cont.airplay.enable
     || cont.androidMirror.enable
+    || cont.rustdesk.enable
     || config.my.passkeys.bitwarden.enable;
   tomlFormat = pkgs.formats.toml { };
 

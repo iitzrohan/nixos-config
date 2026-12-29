@@ -15,9 +15,9 @@ use cosmic::{
 };
 use cosmic_applet_aurora::{
     charts::{
-        COL_AMBER, COL_EMERALD, COL_MUTED, COL_SAPPHIRE, COL_SKY, COL_VIOLET, ICON_BATTERY,
-        ICON_CAST, ICON_CURSOR, ICON_LID, ICON_MESH, ICON_NIGHT, ICON_REFRESH, ICON_SUN,
-        ICON_TRUETONE, frosted_card, tinted_icon,
+        COL_AMBER, COL_EMERALD, COL_MUTED, COL_ORANGE, COL_SAPPHIRE, COL_SKY, COL_VIOLET,
+        ICON_BATTERY, ICON_CAST, ICON_CURSOR, ICON_LID, ICON_MESH, ICON_NIGHT, ICON_REFRESH,
+        ICON_REMOTE, ICON_SUN, ICON_TRUETONE, frosted_card, tinted_icon,
     },
     privacy::{self, PrivacySnapshot},
     sensors::{HardwareSensors, SensorPaths},
@@ -142,6 +142,8 @@ struct ControlSnapshot {
     syncthing_on: bool,
     has_lan_mouse: bool,
     lan_mouse_on: bool,
+    has_rustdesk: bool,
+    rustdesk_on: bool,
 
     has_localsend: bool,
     has_valent: bool,
@@ -185,6 +187,7 @@ enum Message {
     ToggleAirplay(bool),
     ToggleSyncthing(bool),
     ToggleLanMouse(bool),
+    ToggleRustDesk(bool),
     LaunchApp(&'static str),
     OpenUrl(&'static str),
 }
@@ -257,6 +260,13 @@ fn cmd_exists(bin: &str) -> bool {
 fn user_unit_active(unit: &str) -> bool {
     Command::new("systemctl")
         .args(["--user", "is-active", "--quiet", unit])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn system_unit_active(unit: &str) -> bool {
+    Command::new("systemctl")
+        .args(["is-active", "--quiet", unit])
         .status()
         .is_ok_and(|s| s.success())
 }
@@ -451,6 +461,11 @@ fn collect_snapshot(sensors: &HardwareSensors) -> ControlSnapshot {
     s.has_lan_mouse = cmd_exists("lan-mouse");
     if s.has_lan_mouse {
         s.lan_mouse_on = user_unit_active("lan-mouse.service");
+    }
+
+    s.has_rustdesk = cmd_exists("rustdesk");
+    if s.has_rustdesk {
+        s.rustdesk_on = system_unit_active("rustdesk.service");
     }
 
     s.has_localsend = cmd_exists("localsend_app") || cmd_exists("localsend");
@@ -744,6 +759,11 @@ impl cosmic::Application for AuroraControlApplet {
                 let action = if enable { "start" } else { "stop" };
                 spawn_detached("systemctl", &["--user", action, "lan-mouse.service"]);
                 self.snap.lan_mouse_on = enable;
+            }
+            Message::ToggleRustDesk(enable) => {
+                let action = if enable { "start" } else { "stop" };
+                spawn_detached("systemctl", &[action, "rustdesk.service"]);
+                self.snap.rustdesk_on = enable;
             }
             Message::LaunchApp(app) => {
                 match app {
@@ -1320,6 +1340,33 @@ impl cosmic::Application for AuroraControlApplet {
                                 .width(Length::Fill),
                             button::standard("GUI").on_press(Message::LaunchApp("lan-mouse")),
                             toggler(self.snap.lan_mouse_on).on_toggle(Message::ToggleLanMouse),
+                        ]
+                        .align_y(Alignment::Center)
+                        .spacing(8),
+                    );
+                }
+
+                if self.snap.has_rustdesk {
+                    let sub = if self.snap.rustdesk_on {
+                        "Ready for incoming remote access"
+                    } else {
+                        "Off (0% RAM · outgoing always works)"
+                    };
+                    svcs = svcs.push(
+                        row![
+                            tinted_icon(
+                                ICON_REMOTE,
+                                14.0,
+                                if self.snap.rustdesk_on {
+                                    COL_ORANGE
+                                } else {
+                                    COL_MUTED
+                                }
+                            ),
+                            column![text::body("RustDesk"), text::caption(sub)]
+                                .width(Length::Fill),
+                            button::standard("GUI").on_press(Message::LaunchApp("rustdesk")),
+                            toggler(self.snap.rustdesk_on).on_toggle(Message::ToggleRustDesk),
                         ]
                         .align_y(Alignment::Center)
                         .spacing(8),

@@ -123,6 +123,24 @@ let
       fi
     '';
   };
+
+  # Prepare root's RustDesk config directory before starting `rustdesk --service` and
+  # clear any stale `stop-service = 'Y'` left behind by clicking "Stop Service" in the GUI
+  # so re-enabling from Control Center or `systemctl start rustdesk` always succeeds cleanly.
+  rustdeskPrepareScript = pkgs.writeShellApplication {
+    name = "rustdesk-service-prepare";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gnused
+    ];
+    text = ''
+      mkdir -p /root/.config/rustdesk
+      cfg="/root/.config/rustdesk/RustDesk2.toml"
+      if [ -f "$cfg" ]; then
+        sed -i -E "s/stop-service[[:space:]]*=[[:space:]]*['\"]Y['\"]/stop-service = '''/g" "$cfg"
+      fi
+    '';
+  };
 in
 {
   config = lib.mkMerge [
@@ -295,6 +313,80 @@ in
     # --- 9. On-Demand Cloud Drive Mounts (rclone) ---
     (lib.mkIf cfg.cloudMount.enable {
       environment.systemPackages = [ pkgs.rclone ];
+    })
+
+    # --- 10. RustDesk (Zero-Qt Flutter Remote Desktop; on-demand incoming Wayland service) ---
+    # Outgoing remote control works anytime via `rustdesk`. Incoming remote access runs on-demand
+    # via `rustdesk.service` (toggled 1-click from Control Center -> Connect, 0% RAM when off),
+    # using native COSMIC Wayland ScreenCast/RemoteDesktop portals and /dev/uinput.
+    (lib.mkIf cfg.rustdesk.enable {
+      environment.systemPackages = [ pkgs.rustdesk-flutter ];
+
+      # Only client-side incoming ports: TCP 21118 (direct LAN/Tailscale IP) and
+      # UDP 21119 (LAN peer discovery). Relay/ID servers (21116/21117) are outbound-only.
+      networking.firewall = lib.mkIf cfg.rustdesk.openFirewall {
+        allowedTCPPorts = [ 21118 ];
+        allowedUDPPorts = [ 21119 ];
+      };
+
+      systemd.services.rustdesk = {
+        description = "RustDesk Remote Desktop Service";
+        requires = [ "network.target" ];
+        after = [
+          "network.target"
+          "systemd-user-sessions.service"
+        ];
+        wantedBy = lib.optional cfg.rustdesk.autostart "multi-user.target";
+        path = [
+          "/run/wrappers"
+          pkgs.rustdesk-flutter
+          pkgs.systemd
+          pkgs.procps
+          pkgs.gawk
+          pkgs.gnugrep
+          pkgs.findutils
+          pkgs.coreutils
+          pkgs.bash
+          pkgs.which
+          pkgs.glibc.bin
+          pkgs.util-linux
+        ];
+        environment = {
+          PULSE_LATENCY_MSEC = "60";
+          PIPEWIRE_LATENCY = "1024/48000";
+        };
+        serviceConfig = {
+          Type = "simple";
+          User = "root";
+          ExecStartPre = "${rustdeskPrepareScript}/bin/rustdesk-service-prepare";
+          ExecStart = "${pkgs.rustdesk-flutter}/bin/rustdesk --service";
+          # All spawned children (--service, sudo, --server, --tray) stay in this unit's cgroup,
+          # so systemd's control-group teardown stops every daemon cleanly without upstream's
+          # broad `pkill -f "rustdesk --"` (which can hit unrelated shells/scripts).
+          ExecStopPost = "-${pkgs.rustdesk-flutter}/bin/rustdesk --repair-privacy-mode";
+          KillMode = "control-group";
+          TimeoutStopSec = 15;
+          LimitNOFILE = 100000;
+          SuccessExitStatus = [
+            "143"
+            "SIGTERM"
+          ];
+          Restart = "on-failure";
+          RestartSec = 5;
+        };
+      };
+
+      # Allow active local `wheel` sessions to start/stop ONLY `rustdesk.service` cleanly
+      # from Control Center's Connect tab or `systemctl` without broad privileges.
+      security.polkit.extraConfig = ''
+        polkit.addRule(function(action, subject) {
+          if (action.id == "org.freedesktop.systemd1.manage-units" &&
+              action.lookup("unit") == "rustdesk.service" &&
+              subject.local && subject.active && subject.isInGroup("wheel")) {
+            return polkit.Result.YES;
+          }
+        });
+      '';
     })
   ];
 }

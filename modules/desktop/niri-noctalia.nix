@@ -21,6 +21,7 @@ let
     || cont.lanMouse.enable
     || cont.airplay.enable
     || cont.androidMirror.enable
+    || cont.rustdesk.enable
     || config.my.passkeys.bitwarden.enable;
   wallpaperName = baseNameOf (toString cfg.wallpaper);
 

@@ -10,35 +10,103 @@ let
   cfg = config.my.shell.modern;
 
   starshipConfig = pkgs.writeText "starship.toml" ''
-    # Obsidian + Sapphire minimal prompt matching Noctalia v5
+    # Obsidian + Sapphire developer prompt (project runtimes + clear git counts)
     add_newline = false
-    format = "$directory$git_branch$git_status$nix_shell$cmd_duration$character"
+    format = "$directory$git_branch$git_status$nodejs$bun$deno$rust$python$golang$java$zig$c$terraform$docker_context$nix_shell$cmd_duration$character"
 
     [character]
     success_symbol = "[❯](bold #8ab4f8)"
     error_symbol = "[❯](bold #f87171)"
 
     [directory]
+    format = "[$path]($style)[$read_only]($read_only_style) "
     style = "bold #8ab4f8"
     truncation_length = 3
     truncation_symbol = "…/"
+    read_only = " 󰌾"
 
     [git_branch]
-    format = " [$symbol$branch]($style)"
+    format = "[$symbol$branch(:$remote_branch)]($style) "
     symbol = " "
     style = "bold #c4b5fd"
 
     [git_status]
-    format = "([$all_status$ahead_behind]($style) )"
+    format = "([$all_status$ahead_behind]($style))"
     style = "#fbbf24"
+    conflicted = "[!$count](bold #f87171) "
+    staged = "[+$count](bold #6ee7b7) "
+    modified = "[~$count](#fbbf24) "
+    deleted = "[-$count](#f87171) "
+    renamed = "[»$count](#c4b5fd) "
+    untracked = "[?$count](#94a3b8) "
+    stashed = "[≡$count](#67e8f9) "
+    ahead = "[↑$count](#6ee7b7) "
+    behind = "[↓$count](#f87171) "
+    diverged = "[↑$ahead_count↓$behind_count](#fbbf24) "
+
+    [nodejs]
+    symbol = " "
+    format = "[$symbol($version )]($style)"
+    style = "bold #6ee7b7"
+
+    [bun]
+    symbol = " "
+    format = "[$symbol($version )]($style)"
+    style = "bold #fde68a"
+
+    [deno]
+    symbol = " "
+    format = "[$symbol($version )]($style)"
+    style = "bold #67e8f9"
+
+    [rust]
+    symbol = " "
+    format = "[$symbol($version )]($style)"
+    style = "bold #fb923c"
+
+    [python]
+    symbol = " "
+    format = '[$symbol$pyenv_prefix($version )(\($virtualenv\) )]($style)'
+    style = "bold #fcd34d"
+
+    [golang]
+    symbol = " "
+    format = "[$symbol($version )]($style)"
+    style = "bold #67e8f9"
+
+    [java]
+    symbol = " "
+    format = "[$symbol($version )]($style)"
+    style = "bold #f87171"
+
+    [zig]
+    symbol = " "
+    format = "[$symbol($version )]($style)"
+    style = "bold #fbbf24"
+
+    [c]
+    symbol = " "
+    format = "[$symbol($version(-$name) )]($style)"
+    style = "bold #8ab4f8"
+
+    [terraform]
+    symbol = "󱁢 "
+    format = "[$symbol$workspace ]($style)"
+    style = "bold #c4b5fd"
+
+    [docker_context]
+    symbol = " "
+    format = "[$symbol$context ]($style)"
+    style = "bold #7dd3fc"
 
     [nix_shell]
-    format = " [❄ $name]($style)"
-    style = "#67e8f9"
+    symbol = " "
+    format = '[$symbol$state( \($name\)) ]($style)'
+    style = "bold #67e8f9"
 
     [cmd_duration]
     min_time = 2000
-    format = " [$duration]($style)"
+    format = "[󱎫 $duration]($style) "
     style = "#94a3b8"
   '';
 

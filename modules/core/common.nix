@@ -11,6 +11,7 @@ let
   hasFlatpak = config.my.flatpak.enable;
   hasNoctalia = config.my.desktop.niriNoctalia.enable;
   hasCosmic = config.my.desktop.cosmic.enable;
+  hasDevTools = config.my.dev.tools.enable;
 
   # Strip enlightenment.efl from fastfetch-unwrapped on Aurora so Aurora's
   # Mesa/libinput overlay never triggers a local EFL compilation.
@@ -151,7 +152,7 @@ let
       if command -v valent >/dev/null 2>&1; then
         printf "  user/%-24s %s\n" "valent (xdg-autostart)" "$(systemctl --user is-active 'app-ca.andyholmes.Valent\x2dautostart@autostart.service' 2>/dev/null || true)"
       fi
-      for s in aurora-fido cosmic-greeter-daemon tailscaled avahi-daemon usbmuxd power-profiles-daemon automatic-timezoned; do
+      for s in aurora-fido cosmic-greeter-daemon tailscaled avahi-daemon usbmuxd rustdesk power-profiles-daemon automatic-timezoned; do
         if systemctl list-unit-files "$s.service" 2>/dev/null | grep -q "$s.service"; then
           printf "  sys/%-25s %s\n" "$s" "$(systemctl is-active "$s.service" 2>/dev/null || true)"
         fi
@@ -239,6 +240,20 @@ let
       diff:
           git -C ${flakeDir} status -s
           git -C ${flakeDir} diff
+    ''
+    + lib.optionalString hasDevTools ''
+
+      # Trust a local dev root CA (Caddy, mkcert, etc.) across Chrome, Firefox, curl, k6, Node & Go
+      trust-ca cert name="":
+          dev-trust-ca add "{{cert}}" "{{name}}"
+
+      # Remove a previously trusted local dev root CA by name
+      untrust-ca name:
+          dev-trust-ca remove "{{name}}"
+
+      # List locally trusted dev root CAs
+      list-ca:
+          dev-trust-ca list
     ''
     + lib.optionalString hasNoctalia ''
 
@@ -398,13 +413,14 @@ in
     flake = flakeDir;
   };
 
-  # Crisp system typography across Noctalia, browsers, GTK, and Flutter/Skia apps.
+  # Crisp system typography across COSMIC, Noctalia, browsers, GTK, and Flutter/Skia apps.
   fonts = {
     fontDir.enable = true;
     packages = with pkgs; [
       adwaita-fonts
       noto-fonts
       noto-fonts-color-emoji
+      jetbrains-mono
       nerd-fonts.symbols-only
     ];
     fontconfig.defaultFonts = {
@@ -417,6 +433,8 @@ in
         "DejaVu Serif"
       ];
       monospace = [
+        "JetBrains Mono"
+        "Symbols Nerd Font Mono"
         "Adwaita Mono"
         "Noto Sans Mono"
       ];

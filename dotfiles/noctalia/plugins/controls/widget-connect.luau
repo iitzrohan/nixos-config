@@ -9,12 +9,14 @@ local hasAppleAirdrop = noctalia.commandExists("omdrop-discoverable")
 local hasSyncthing = noctalia.commandExists("syncthing")
 local hasAirplay = noctalia.commandExists("uxplay")
 local hasLanMouse = noctalia.commandExists("lan-mouse")
+local hasRustDesk = noctalia.commandExists("rustdesk")
 
 local tailscaleIp = ""
 local appleAirdropOn = false
 local syncthingOn = false
 local airplayOn = false
 local lanMouseOn = false
+local rustDeskOn = false
 local polling = false
 
 local function render()
@@ -33,6 +35,9 @@ local function render()
   end
   if lanMouseOn then
     table.insert(activeNames, "Universal Control")
+  end
+  if rustDeskOn then
+    table.insert(activeNames, "RustDesk")
   end
 
   local count = #activeNames
@@ -88,7 +93,8 @@ local function pollStatus()
       if hasSyncthing then 'st=$(systemctl --user is-active syncthing.service 2>/dev/null || true)' else 'st=""',
       if hasAirplay then 'ap=$(systemctl --user is-active uxplay-airplay.service 2>/dev/null || true)' else 'ap=""',
       if hasLanMouse then 'lm=$(systemctl --user is-active lan-mouse.service 2>/dev/null || true)' else 'lm=""',
-      'printf "%s\\n%s\\n%s\\n%s\\n%s\\n" "$ts" "$ad" "$st" "$ap" "$lm"',
+      if hasRustDesk then 'rd=$(systemctl is-active rustdesk.service 2>/dev/null || true)' else 'rd=""',
+      'printf "%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n" "$ts" "$ad" "$st" "$ap" "$lm" "$rd"',
     }, "; "),
   }
 
@@ -104,6 +110,7 @@ local function pollStatus()
       syncthingOn = (lines[3] == "active")
       airplayOn = (lines[4] == "active")
       lanMouseOn = (lines[5] == "active")
+      rustDeskOn = (lines[6] == "active")
     end
     render()
   end)

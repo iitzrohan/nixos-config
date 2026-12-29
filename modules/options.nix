@@ -297,6 +297,26 @@ in
         default = continuityDefault;
         description = "rclone for on-demand Google Drive / OneDrive / S3 / WebDAV mounts.";
       };
+
+      rustdesk = {
+        enable = mkOption {
+          type = types.bool;
+          default = continuityDefault;
+          description = "RustDesk zero-Qt remote desktop client (Flutter UI) with on-demand Wayland incoming service.";
+        };
+
+        autostart = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Start the background RustDesk incoming-connection service at boot (false = on-demand toggle in Control Center, 0% RAM when off).";
+        };
+
+        openFirewall = mkOption {
+          type = types.bool;
+          default = true;
+          description = "Open TCP 21118 (direct LAN/Tailscale IP access) and UDP 21119 (LAN discovery) in the firewall.";
+        };
+      };
     };
 
     shell.modern.enable = mkEnableOption "Pure-Rust/Go modern shell (starship, atuin synced history, zoxide, fzf, rg, fd, eza, bat, mosh)";
