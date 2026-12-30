@@ -216,7 +216,7 @@ in
         enable = mkOption {
           type = types.bool;
           default = passkeysDefault;
-          description = "Install Bitwarden Desktop (Touch ID / Polkit unlock + SSH agent), rbw CLI, and auto-install Bitwarden browser extensions.";
+          description = "Install official Bitwarden Desktop (Touch ID / Polkit unlock + SSH agent) and auto-install Bitwarden browser extensions.";
         };
 
         autostart = mkOption {

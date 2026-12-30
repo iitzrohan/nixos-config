@@ -1,7 +1,7 @@
 # Cross-platform Passkeys & FIDO2/WebAuthn support (macOS / Linux / Android / iOS).
 # Provisions FIDO2 hardware key udev rules, Bitwarden Desktop (Polkit / Touch ID unlock,
 # managed systemd background autostart, safe first-run dark/SSH-agent defaults, and
-# SSH_AUTH_SOCK integration), pure-Rust `rbw` CLI, and declarative Bitwarden extensions
+# SSH_AUTH_SOCK integration) and declarative Bitwarden extensions
 # in both Firefox and Google Chrome so passkeys work out of the box on first boot.
 {
   config,
@@ -66,11 +66,10 @@ in
         environment.systemPackages = [ pkgs.libfido2 ];
       }
 
-      # --- Bitwarden Cross-Platform Passkey Vault + CLI + Browser Extensions ---
+      # --- Bitwarden Cross-Platform Passkey Vault + Browser Extensions ---
       (lib.mkIf bw.enable {
         environment.systemPackages = [
           pkgs.bitwarden-desktop
-          pkgs.rbw
         ];
 
         # Disable GNOME's gcr-ssh-agent socket so it does not clobber SSH_AUTH_SOCK
