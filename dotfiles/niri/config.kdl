@@ -1,4 +1,4 @@
-// Shared Niri 26.04 configuration (Noctalia v5 + COSMIC apps).
+// Shared Niri configuration (v26.04+ / v26.12 ready, Noctalia v5 + COSMIC apps).
 // Per-host outputs/tweaks live in ~/.config/niri/host.kdl (managed by NixOS).
 // Live palette colors are synced by Noctalia into ~/.config/niri/noctalia.kdl.
 // Personal live-reloading overrides can be placed in ~/.config/niri/local.kdl.
@@ -96,6 +96,12 @@ layer-rule {
     place-within-backdrop true
 }
 
+// Keep notification popups private during screen shares & recordings
+layer-rule {
+    match namespace="^noctalia-notification"
+    block-out-from "screen-capture"
+}
+
 // Clean rounded corners on all windows
 window-rule {
     geometry-corner-radius 12
@@ -118,7 +124,7 @@ window-rule {
 
 // Comfortable width for text editor, file manager, app store, and media viewers
 window-rule {
-    match app-id=r#"^(com\.system76\.CosmicEdit|com\.system76\.CosmicFiles|com\.system76\.CosmicStore|imv|mpv)$"#
+    match app-id=r#"^(com\.system76\.CosmicEdit|com\.system76\.CosmicFiles|com\.system76\.CosmicStore|com\.system76\.CosmicViewer|mpv)$"#
     default-column-width { proportion 0.65; }
 }
 
@@ -144,10 +150,23 @@ window-rule {
     default-floating-position x=16 y=16 relative-to="bottom-right"
 }
 
-// Float browser utility dialogs (Bookmarks/History Library, About, extension popups)
+// Float browser utility dialogs (Bookmarks/History Library, About, Task Manager, extension popups)
 window-rule {
     match app-id=r#"^firefox$"# title=r#"^(Library|About Mozilla Firefox|Extension:.*)$"#
     open-floating true
+}
+
+window-rule {
+    match app-id=r#"^(google-chrome|Google-chrome|com\.google\.Chrome)$"# title=r#"^(Task Manager|Bitwarden.*|Extension:.*|Sign in.*)$"#
+    open-floating true
+}
+
+// Float RustDesk cleanly at a compact size
+window-rule {
+    match app-id=r#"^(rustdesk|RustDesk)$"#
+    open-floating true
+    default-column-width { fixed 960; }
+    default-window-height { fixed 640; }
 }
 
 // Float Bitwarden Vault at a clean centered size and redact from screen capture/recordings
@@ -156,6 +175,12 @@ window-rule {
     open-floating true
     default-column-width { fixed 920; }
     default-window-height { fixed 680; }
+    block-out-from "screen-capture"
+}
+
+window-rule {
+    match app-id=r#"^(chrome|crx)[-_]nngceckbapebfimnlniiiahkandclblb(-.*)?$"#
+    open-floating true
     block-out-from "screen-capture"
 }
 
@@ -366,6 +391,9 @@ binds {
     Mod+Ctrl+Shift+E { quit; }
     Mod+Ctrl+Shift+P { power-off-monitors; }
 }
+
+// Optional macOS Command-key binds overlay (auto-linked when my.desktop.niriNoctalia.macosKeys = true)
+include optional=true "macos-keys.kdl"
 
 // Optional user-local overrides (untracked; live-reloaded by Niri without rebuilds)
 include optional=true "local.kdl"

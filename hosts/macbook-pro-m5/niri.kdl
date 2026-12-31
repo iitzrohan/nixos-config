@@ -34,10 +34,10 @@ workspace "code"
 workspace "media"
 workspace "gaming"
 
-// Workspace 1 — Web browsers (Picture-in-Picture stays on your active workspace)
+// Workspace 1 — Web browsers (Picture-in-Picture & popups stay on your active workspace)
 window-rule {
     match app-id=r#"^(firefox|google-chrome)$"#
-    exclude title=r#"^Picture-in-Picture$"#
+    exclude title=r#"^(Picture-in-Picture|Task Manager|Bitwarden.*|Extension:.*|Sign in.*)$"#
     open-on-workspace "web"
 }
 

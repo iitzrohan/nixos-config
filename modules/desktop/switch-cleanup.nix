@@ -99,6 +99,7 @@ let
           "$cfg_dir/cosmic/com.system76.CosmicFiles" \
           "$cfg_dir/cosmic/io.github.aurora.SysMonApplet" \
           "$state_dir/cosmic-comp" \
+          "$state_dir/aurora-controls/clipboard-images" \
           "$cfg_dir/gtk-4.0/cosmic"
         rm -f \
           "$cfg_dir/gtk-3.0/gtk.css" \

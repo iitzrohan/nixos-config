@@ -613,6 +613,40 @@ let
     '';
   };
 
+  # Niri binds overlay when `my.desktop.niriNoctalia.macosKeys = true`:
+  # Mirrors our COSMIC macOS layout identically (`Super+Shift+V` Clipboard, `Option+WASD`
+  # focus/move, `Option+F` Maximize, `Option+Shift+F` / `Super+Ctrl+F` Fullscreen,
+  # `Super+Ctrl+Q` Lock) while `xremap-niri` delivers Cmd+C/V/X/Z/A/S/W/T/F in apps.
+  niriMacosKeysKdl = pkgs.writeText "niri-macos-keys.kdl" ''
+    binds {
+        Mod+Grave repeat=false { toggle-overview; }
+        Mod+Shift+V hotkey-overlay-title="Clipboard History (Noctalia)" { spawn "noctalia" "msg" "panel-toggle" "clipboard"; }
+        Mod+Ctrl+Q hotkey-overlay-title="Lock Screen (Noctalia)" { spawn "noctalia" "msg" "session" "lock"; }
+        Mod+Ctrl+F { fullscreen-window; }
+
+        Alt+W { focus-window-up; }
+        Alt+A { focus-column-left; }
+        Alt+S { focus-window-down; }
+        Alt+D { focus-column-right; }
+        Alt+Shift+W { move-window-up; }
+        Alt+Shift+A { move-column-left; }
+        Alt+Shift+S { move-window-down; }
+        Alt+Shift+D { move-column-right; }
+
+        Alt+F { maximize-column; }
+        Alt+Shift+F { fullscreen-window; }
+        Alt+C { center-column; }
+        Alt+G { toggle-window-floating; }
+        Alt+T { toggle-column-tabbed-display; }
+        Alt+R { switch-preset-column-width; }
+
+        Mod+Comma { focus-workspace-up; }
+        Mod+Period { focus-workspace-down; }
+        Mod+Shift+Comma { move-column-to-workspace-up; }
+        Mod+Shift+Period { move-column-to-workspace-down; }
+    }
+  '';
+
   mpvConfig = pkgs.writeText "mpv.conf" (
     if config.my.isAurora then
       ''
@@ -664,6 +698,12 @@ in
     # greetd substacks `login`, so Aurora's pam_aurora_touchid re-arm runs automatically.
     security.pam.services.greetd.enableGnomeKeyring = true;
 
+    # Fast Touch ID -> password fallback on Polkit prompts (matches COSMIC setup).
+    security.pam.services.polkit-1.rules.auth.fprintd.args = lib.mkIf config.services.fprintd.enable [
+      "timeout=8"
+      "max-tries=2"
+    ];
+
     # Event-driven 3-mode laptop lid guard (only enabled on laptops).
     systemd.user.services.noctalia-caffeine-lid = lib.mkIf isLaptop {
       description = "Manage lid-close suspend inhibition for Noctalia (Caffeine Guard / Stay Awake)";
@@ -712,8 +752,7 @@ in
       (with pkgs; [
         # On-demand XWayland bridge for Niri (needed for Steam & Proton/X11 games)
         xwayland-satellite
-        # Pure native Wayland media viewers & PipeWire screen recorder (zero Qt)
-        imv
+        # Pure native Wayland media player & PipeWire screen recorder (zero Qt)
         mpv
         kooha
         # Fallback SVG icon theme + tiny CSS-only GTK3 theme for Noctalia dynamic GTK3/4 sync
@@ -727,6 +766,7 @@ in
         cosmic-term
         cosmic-files
         cosmic-edit
+        cosmic-viewer
         cosmic-store
       ]);
 
@@ -817,7 +857,13 @@ in
         "L+ %h/.local/share/applications/btop.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
       ]
       ++ lib.optional (cfg.hostNiriConfig != null)
-        "L+ %h/.config/niri/host.kdl - - - - ${cfg.hostNiriConfig}";
+        "L+ %h/.config/niri/host.kdl - - - - ${cfg.hostNiriConfig}"
+      ++ (
+        if cfg.macosKeys then
+          [ "L+ %h/.config/niri/macos-keys.kdl - - - - ${niriMacosKeysKdl}" ]
+        else
+          [ "r %h/.config/niri/macos-keys.kdl - - - -" ]
+      );
       }
     );
   };

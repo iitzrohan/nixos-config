@@ -132,7 +132,9 @@ let
       if command -v powerprofilesctl >/dev/null 2>&1; then
         printf "  Power Prof : %s\n" "$(powerprofilesctl get 2>/dev/null || echo unknown)"
       fi
-      if [ -r "$HOME/.local/state/aurora-controls/lid_mode" ]; then
+      if [ -r "''${XDG_RUNTIME_DIR:-/tmp}/aurora-controls/lid_mode" ]; then
+        printf "  Lid Mode   : %s (session)\n" "$(cat "''${XDG_RUNTIME_DIR:-/tmp}/aurora-controls/lid_mode")"
+      elif [ -r "$HOME/.local/state/aurora-controls/lid_mode" ]; then
         printf "  Lid Mode   : %s\n" "$(cat "$HOME/.local/state/aurora-controls/lid_mode")"
       elif [ -d /sys/class/power_supply/macsmc-battery ]; then
         printf "  Lid Mode   : ${if hasCosmic then "suspend (default)" else "caffeine (default)"}\n"

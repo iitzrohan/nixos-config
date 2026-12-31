@@ -98,47 +98,33 @@ let
       plugins_center =
         if cfg.notchPanel then "Some([])" else ''Some(["com.system76.CosmicAppletTime"])'';
       plugins_wings =
-        if cfg.notchPanel then
-          ''
-            Some((
-                [
-                    "com.system76.CosmicAppletWorkspaces",
-                    "io.github.aurora.SysMonApplet",
-                ],
-                [
-                    "io.github.aurora.ClipboardApplet",
-                    "io.github.aurora.ControlCenterApplet",
-                    "com.system76.CosmicAppletStatusArea",
-                    "com.system76.CosmicAppletTiling",
-                    "com.system76.CosmicAppletAudio",
-                    "com.system76.CosmicAppletBluetooth",
-                    "com.system76.CosmicAppletNetwork",
-                    "io.github.aurora.BatteryApplet",
-                    "com.system76.CosmicAppletNotifications",
-                    "com.system76.CosmicAppletTime",
-                    "com.system76.CosmicAppletPower",
-                ],
-            ))''
-        else
-          ''
-            Some((
-                [
-                    "com.system76.CosmicAppletWorkspaces",
-                    "io.github.aurora.SysMonApplet",
-                ],
-                [
-                    "io.github.aurora.ClipboardApplet",
-                    "io.github.aurora.ControlCenterApplet",
-                    "com.system76.CosmicAppletStatusArea",
-                    "com.system76.CosmicAppletTiling",
-                    "com.system76.CosmicAppletAudio",
-                    "com.system76.CosmicAppletBluetooth",
-                    "com.system76.CosmicAppletNetwork",
-                    "io.github.aurora.BatteryApplet",
-                    "com.system76.CosmicAppletNotifications",
-                    "com.system76.CosmicAppletPower",
-                ],
-            ))'';
+        let
+          rightWing =
+            [
+              "io.github.aurora.ClipboardApplet"
+              "io.github.aurora.ControlCenterApplet"
+              "com.system76.CosmicAppletStatusArea"
+              "com.system76.CosmicAppletTiling"
+              "com.system76.CosmicAppletAudio"
+              "com.system76.CosmicAppletBluetooth"
+              "com.system76.CosmicAppletNetwork"
+            ]
+            ++ lib.optional config.my.hardware.laptop "io.github.aurora.BatteryApplet"
+            ++ [ "com.system76.CosmicAppletNotifications" ]
+            ++ lib.optional cfg.notchPanel "com.system76.CosmicAppletTime"
+            ++ [ "com.system76.CosmicAppletPower" ];
+          wingLines = lib.concatMapStringsSep "\n" (id: ''        "${id}",'') rightWing;
+        in
+        ''
+          Some((
+              [
+                  "com.system76.CosmicAppletWorkspaces",
+                  "io.github.aurora.SysMonApplet",
+              ],
+              [
+          ${wingLines}
+              ],
+          ))'';
     }
   );
 
@@ -176,108 +162,222 @@ let
       )'';
   };
 
-  # Cohesive zero-conflict keyboard shortcuts (native COSMIC + macOS ergonomics + WASD & < >):
-  # - Super           : Focus strictly within workspace (WASD / HJKL / Arrows), window states
-  #                     (F=Maximize, M=Minimize, C=Stack, P=Pin, G=Float), Terminal (Return/T),
-  #                     App Library (Space), Workspace Cycler (Tab), Overview (` / F3),
-  #                     < / > (, / .) = Prev/Next Workspace, V = Clipboard History
-  # - Super + Shift   : Move windows (WASD / HJKL / Arrows), Fullscreen (F), Launcher (Space),
-  #                     Prev Workspace (Tab), Move to Prev/Next Workspace (< / >), capture (3/4/5/6)
-  # - Super + Ctrl    : Workspaces (1..9/0 move, W/S & ↑/↓ switch), Lock Screen (Q)
-  # - Super + Alt     : Monitors (WASD / HJKL / Arrows) & silent SendToWorkspace (1..9/0, < / >)
+  # Cohesive zero-conflict keyboard shortcuts:
+  # - When `my.desktop.cosmic.macosKeys = true`:
+  #   - Super (Cmd)      : macOS app shortcuts via native COSMIC `xremap` (C/V/X/Z/A/S/D/F/W/T/R/L/N/P/K/B/I/U)
+  #                        + core OS (Space=App Library, Shift+Space=Launcher, Tab=Workspaces, `=Overview,
+  #                        Q=Close, M=Minimize, Return=Terminal, 1..9 & ,/.=Workspaces, Shift+V=Clipboard,
+  #                        Shift+3/4/5/6=Capture, Ctrl+F=Fullscreen, Ctrl+Q=Lock)
+  #   - Option (Alt)     : Window focus (WASD), move (Shift+WASD), Maximize (F), Fullscreen (Shift+F),
+  #                        Stack (C), Float (G), Pin (P)
+  #   - Super + Ctrl/Alt : Workspaces (Ctrl+1..9/W/S) & Monitors (Alt+WASD / Ctrl+Alt+Arrows)
+  # - When `my.desktop.cosmic.macosKeys = false`: native Linux COSMIC layout (`Super+WASD`, `Super+V`).
   shortcutsSeedRules = mkSeedRules "%h/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1" {
-    custom = ''
-      {
-          (modifiers: [Super], key: "space"): System(AppLibrary),
-          (modifiers: [Super, Shift], key: "space"): System(Launcher),
-          (modifiers: [], key: "XF86Search"): System(Launcher),
-          (modifiers: [Super], key: "grave"): System(WorkspaceOverview),
-          (modifiers: [Super], key: "Tab"): NextWorkspace,
-          (modifiers: [Super, Shift], key: "Tab"): PreviousWorkspace,
-          (modifiers: [Super], key: "v"): Spawn("cosmic-applet-clipboard --toggle"),
-          (modifiers: [Super, Ctrl], key: "q"): System(LockScreen),
+    custom =
+      if cfg.macosKeys then
+        ''
+          {
+              (modifiers: [Super], key: "space"): System(AppLibrary),
+              (modifiers: [Super, Shift], key: "space"): System(Launcher),
+              (modifiers: [], key: "XF86Search"): System(Launcher),
+              (modifiers: [Super], key: "grave"): System(WorkspaceOverview),
+              (modifiers: [Super], key: "Tab"): NextWorkspace,
+              (modifiers: [Super, Shift], key: "Tab"): PreviousWorkspace,
+              (modifiers: [Super, Shift], key: "v"): Spawn("cosmic-applet-clipboard --toggle"),
+              (modifiers: [Super, Ctrl], key: "q"): System(LockScreen),
+              (modifiers: [Super, Ctrl], key: "f"): Fullscreen,
 
-          (modifiers: [Super], key: "Return"): System(Terminal),
-          (modifiers: [Super], key: "b"): Disable,
+              (modifiers: [Super], key: "Return"): System(Terminal),
+              (modifiers: [Super], key: "m"): Minimize,
 
-          (modifiers: [Super], key: "f"): Maximize,
-          (modifiers: [Super, Shift], key: "f"): Fullscreen,
-          (modifiers: [Super], key: "m"): Minimize,
-          (modifiers: [Super], key: "c"): ToggleStacking,
-          (modifiers: [Super], key: "p"): ToggleSticky,
+              (modifiers: [Super], key: "a"): Disable,
+              (modifiers: [Super], key: "b"): Disable,
+              (modifiers: [Super], key: "c"): Disable,
+              (modifiers: [Super], key: "d"): Disable,
+              (modifiers: [Super], key: "f"): Disable,
+              (modifiers: [Super], key: "k"): Disable,
+              (modifiers: [Super], key: "l"): Disable,
+              (modifiers: [Super], key: "p"): Disable,
+              (modifiers: [Super], key: "s"): Disable,
+              (modifiers: [Super], key: "t"): Disable,
+              (modifiers: [Super], key: "v"): Disable,
+              (modifiers: [Super], key: "w"): Disable,
 
-          (modifiers: [Super], key: "w"): Focus(Up),
-          (modifiers: [Super], key: "a"): Focus(Left),
-          (modifiers: [Super], key: "s"): Focus(Down),
-          (modifiers: [Super], key: "d"): Focus(Right),
-          (modifiers: [Super, Shift], key: "w"): Move(Up),
-          (modifiers: [Super, Shift], key: "a"): Move(Left),
-          (modifiers: [Super, Shift], key: "s"): Move(Down),
-          (modifiers: [Super, Shift], key: "d"): Move(Right),
+              (modifiers: [Alt], key: "f"): Maximize,
+              (modifiers: [Alt, Shift], key: "f"): Fullscreen,
+              (modifiers: [Alt], key: "c"): ToggleStacking,
+              (modifiers: [Alt], key: "g"): ToggleFloating,
+              (modifiers: [Alt], key: "p"): ToggleSticky,
 
-          (modifiers: [Super, Ctrl], key: "w"): PreviousWorkspace,
-          (modifiers: [Super, Ctrl], key: "s"): NextWorkspace,
-          (modifiers: [Super, Shift, Ctrl], key: "w"): MoveToPreviousWorkspace,
-          (modifiers: [Super, Shift, Ctrl], key: "s"): MoveToNextWorkspace,
+              (modifiers: [Alt], key: "w"): Focus(Up),
+              (modifiers: [Alt], key: "a"): Focus(Left),
+              (modifiers: [Alt], key: "s"): Focus(Down),
+              (modifiers: [Alt], key: "d"): Focus(Right),
+              (modifiers: [Alt, Shift], key: "w"): Move(Up),
+              (modifiers: [Alt, Shift], key: "a"): Move(Left),
+              (modifiers: [Alt, Shift], key: "s"): Move(Down),
+              (modifiers: [Alt, Shift], key: "d"): Move(Right),
 
-          (modifiers: [Super], key: "comma"): PreviousWorkspace,
-          (modifiers: [Super], key: "period"): NextWorkspace,
-          (modifiers: [Super, Shift], key: "comma"): MoveToPreviousWorkspace,
-          (modifiers: [Super, Shift], key: "period"): MoveToNextWorkspace,
-          (modifiers: [Super, Alt], key: "comma"): SendToPreviousWorkspace,
-          (modifiers: [Super, Alt], key: "period"): SendToNextWorkspace,
+              (modifiers: [Super, Ctrl], key: "w"): PreviousWorkspace,
+              (modifiers: [Super, Ctrl], key: "s"): NextWorkspace,
+              (modifiers: [Super, Shift, Ctrl], key: "w"): MoveToPreviousWorkspace,
+              (modifiers: [Super, Shift, Ctrl], key: "s"): MoveToNextWorkspace,
 
-          (modifiers: [Super, Alt], key: "w"): SwitchOutput(Up),
-          (modifiers: [Super, Alt], key: "a"): SwitchOutput(Left),
-          (modifiers: [Super, Alt], key: "s"): SwitchOutput(Down),
-          (modifiers: [Super, Alt], key: "d"): SwitchOutput(Right),
-          (modifiers: [Super, Shift, Alt], key: "w"): MoveToOutput(Up),
-          (modifiers: [Super, Shift, Alt], key: "a"): MoveToOutput(Left),
-          (modifiers: [Super, Shift, Alt], key: "s"): MoveToOutput(Down),
-          (modifiers: [Super, Shift, Alt], key: "d"): MoveToOutput(Right),
-          (modifiers: [Super, Ctrl, Alt], key: "Left"): MigrateWorkspaceToOutput(Left),
-          (modifiers: [Super, Ctrl, Alt], key: "Right"): MigrateWorkspaceToOutput(Right),
-          (modifiers: [Super, Ctrl, Alt], key: "Up"): MigrateWorkspaceToOutput(Up),
-          (modifiers: [Super, Ctrl, Alt], key: "Down"): MigrateWorkspaceToOutput(Down),
-          (modifiers: [Super, Ctrl, Alt], key: "w"): MigrateWorkspaceToOutput(Up),
-          (modifiers: [Super, Ctrl, Alt], key: "a"): MigrateWorkspaceToOutput(Left),
-          (modifiers: [Super, Ctrl, Alt], key: "s"): MigrateWorkspaceToOutput(Down),
-          (modifiers: [Super, Ctrl, Alt], key: "d"): MigrateWorkspaceToOutput(Right),
+              (modifiers: [Super], key: "comma"): PreviousWorkspace,
+              (modifiers: [Super], key: "period"): NextWorkspace,
+              (modifiers: [Super, Shift], key: "comma"): MoveToPreviousWorkspace,
+              (modifiers: [Super, Shift], key: "period"): MoveToNextWorkspace,
+              (modifiers: [Super, Alt], key: "comma"): SendToPreviousWorkspace,
+              (modifiers: [Super, Alt], key: "period"): SendToNextWorkspace,
 
-          (modifiers: [Super, Shift], key: "1"): Disable,
-          (modifiers: [Super, Shift], key: "2"): Disable,
-          (modifiers: [Super, Shift], key: "3"): Spawn("cosmic-screenshot-fullscreen"),
-          (modifiers: [Super, Shift], key: "4"): System(Screenshot),
-          (modifiers: [Super, Shift], key: "5"): System(Screenshot),
-          (modifiers: [Super, Shift], key: "6"): Spawn("kooha"),
-          (modifiers: [Super, Shift], key: "7"): Disable,
-          (modifiers: [Super, Shift], key: "8"): Disable,
-          (modifiers: [Super, Shift], key: "9"): Disable,
-          (modifiers: [Super, Shift], key: "0"): Disable,
+              (modifiers: [Super, Alt], key: "w"): SwitchOutput(Up),
+              (modifiers: [Super, Alt], key: "a"): SwitchOutput(Left),
+              (modifiers: [Super, Alt], key: "s"): SwitchOutput(Down),
+              (modifiers: [Super, Alt], key: "d"): SwitchOutput(Right),
+              (modifiers: [Super, Shift, Alt], key: "w"): MoveToOutput(Up),
+              (modifiers: [Super, Shift, Alt], key: "a"): MoveToOutput(Left),
+              (modifiers: [Super, Shift, Alt], key: "s"): MoveToOutput(Down),
+              (modifiers: [Super, Shift, Alt], key: "d"): MoveToOutput(Right),
+              (modifiers: [Super, Ctrl, Alt], key: "Left"): MigrateWorkspaceToOutput(Left),
+              (modifiers: [Super, Ctrl, Alt], key: "Right"): MigrateWorkspaceToOutput(Right),
+              (modifiers: [Super, Ctrl, Alt], key: "Up"): MigrateWorkspaceToOutput(Up),
+              (modifiers: [Super, Ctrl, Alt], key: "Down"): MigrateWorkspaceToOutput(Down),
+              (modifiers: [Super, Ctrl, Alt], key: "w"): MigrateWorkspaceToOutput(Up),
+              (modifiers: [Super, Ctrl, Alt], key: "a"): MigrateWorkspaceToOutput(Left),
+              (modifiers: [Super, Ctrl, Alt], key: "s"): MigrateWorkspaceToOutput(Down),
+              (modifiers: [Super, Ctrl, Alt], key: "d"): MigrateWorkspaceToOutput(Right),
 
-          (modifiers: [Super, Ctrl], key: "1"): MoveToWorkspace(1),
-          (modifiers: [Super, Ctrl], key: "2"): MoveToWorkspace(2),
-          (modifiers: [Super, Ctrl], key: "3"): MoveToWorkspace(3),
-          (modifiers: [Super, Ctrl], key: "4"): MoveToWorkspace(4),
-          (modifiers: [Super, Ctrl], key: "5"): MoveToWorkspace(5),
-          (modifiers: [Super, Ctrl], key: "6"): MoveToWorkspace(6),
-          (modifiers: [Super, Ctrl], key: "7"): MoveToWorkspace(7),
-          (modifiers: [Super, Ctrl], key: "8"): MoveToWorkspace(8),
-          (modifiers: [Super, Ctrl], key: "9"): MoveToWorkspace(9),
-          (modifiers: [Super, Ctrl], key: "0"): MoveToLastWorkspace,
+              (modifiers: [Super, Shift], key: "1"): Disable,
+              (modifiers: [Super, Shift], key: "2"): Disable,
+              (modifiers: [Super, Shift], key: "3"): Spawn("cosmic-screenshot-fullscreen"),
+              (modifiers: [Super, Shift], key: "4"): System(Screenshot),
+              (modifiers: [Super, Shift], key: "5"): System(Screenshot),
+              (modifiers: [Super, Shift], key: "6"): Spawn("kooha"),
+              (modifiers: [Super, Shift], key: "7"): Disable,
+              (modifiers: [Super, Shift], key: "8"): Disable,
+              (modifiers: [Super, Shift], key: "9"): Disable,
+              (modifiers: [Super, Shift], key: "0"): Disable,
 
-          (modifiers: [Super, Alt], key: "1"): SendToWorkspace(1),
-          (modifiers: [Super, Alt], key: "2"): SendToWorkspace(2),
-          (modifiers: [Super, Alt], key: "3"): SendToWorkspace(3),
-          (modifiers: [Super, Alt], key: "4"): SendToWorkspace(4),
-          (modifiers: [Super, Alt], key: "5"): SendToWorkspace(5),
-          (modifiers: [Super, Alt], key: "6"): SendToWorkspace(6),
-          (modifiers: [Super, Alt], key: "7"): SendToWorkspace(7),
-          (modifiers: [Super, Alt], key: "8"): SendToWorkspace(8),
-          (modifiers: [Super, Alt], key: "9"): SendToWorkspace(9),
-          (modifiers: [Super, Alt], key: "0"): SendToLastWorkspace,
-      }'';
+              (modifiers: [Super, Ctrl], key: "1"): MoveToWorkspace(1),
+              (modifiers: [Super, Ctrl], key: "2"): MoveToWorkspace(2),
+              (modifiers: [Super, Ctrl], key: "3"): MoveToWorkspace(3),
+              (modifiers: [Super, Ctrl], key: "4"): MoveToWorkspace(4),
+              (modifiers: [Super, Ctrl], key: "5"): MoveToWorkspace(5),
+              (modifiers: [Super, Ctrl], key: "6"): MoveToWorkspace(6),
+              (modifiers: [Super, Ctrl], key: "7"): MoveToWorkspace(7),
+              (modifiers: [Super, Ctrl], key: "8"): MoveToWorkspace(8),
+              (modifiers: [Super, Ctrl], key: "9"): MoveToWorkspace(9),
+              (modifiers: [Super, Ctrl], key: "0"): MoveToLastWorkspace,
+
+              (modifiers: [Super, Alt], key: "1"): SendToWorkspace(1),
+              (modifiers: [Super, Alt], key: "2"): SendToWorkspace(2),
+              (modifiers: [Super, Alt], key: "3"): SendToWorkspace(3),
+              (modifiers: [Super, Alt], key: "4"): SendToWorkspace(4),
+              (modifiers: [Super, Alt], key: "5"): SendToWorkspace(5),
+              (modifiers: [Super, Alt], key: "6"): SendToWorkspace(6),
+              (modifiers: [Super, Alt], key: "7"): SendToWorkspace(7),
+              (modifiers: [Super, Alt], key: "8"): SendToWorkspace(8),
+              (modifiers: [Super, Alt], key: "9"): SendToWorkspace(9),
+              (modifiers: [Super, Alt], key: "0"): SendToLastWorkspace,
+          }''
+      else
+        ''
+          {
+              (modifiers: [Super], key: "space"): System(AppLibrary),
+              (modifiers: [Super, Shift], key: "space"): System(Launcher),
+              (modifiers: [], key: "XF86Search"): System(Launcher),
+              (modifiers: [Super], key: "grave"): System(WorkspaceOverview),
+              (modifiers: [Super], key: "Tab"): NextWorkspace,
+              (modifiers: [Super, Shift], key: "Tab"): PreviousWorkspace,
+              (modifiers: [Super], key: "v"): Spawn("cosmic-applet-clipboard --toggle"),
+              (modifiers: [Super, Ctrl], key: "q"): System(LockScreen),
+
+              (modifiers: [Super], key: "Return"): System(Terminal),
+              (modifiers: [Super], key: "b"): Disable,
+
+              (modifiers: [Super], key: "f"): Maximize,
+              (modifiers: [Super, Shift], key: "f"): Fullscreen,
+              (modifiers: [Super], key: "m"): Minimize,
+              (modifiers: [Super], key: "c"): ToggleStacking,
+              (modifiers: [Super], key: "p"): ToggleSticky,
+
+              (modifiers: [Super], key: "w"): Focus(Up),
+              (modifiers: [Super], key: "a"): Focus(Left),
+              (modifiers: [Super], key: "s"): Focus(Down),
+              (modifiers: [Super], key: "d"): Focus(Right),
+              (modifiers: [Super, Shift], key: "w"): Move(Up),
+              (modifiers: [Super, Shift], key: "a"): Move(Left),
+              (modifiers: [Super, Shift], key: "s"): Move(Down),
+              (modifiers: [Super, Shift], key: "d"): Move(Right),
+
+              (modifiers: [Super, Ctrl], key: "w"): PreviousWorkspace,
+              (modifiers: [Super, Ctrl], key: "s"): NextWorkspace,
+              (modifiers: [Super, Shift, Ctrl], key: "w"): MoveToPreviousWorkspace,
+              (modifiers: [Super, Shift, Ctrl], key: "s"): MoveToNextWorkspace,
+
+              (modifiers: [Super], key: "comma"): PreviousWorkspace,
+              (modifiers: [Super], key: "period"): NextWorkspace,
+              (modifiers: [Super, Shift], key: "comma"): MoveToPreviousWorkspace,
+              (modifiers: [Super, Shift], key: "period"): MoveToNextWorkspace,
+              (modifiers: [Super, Alt], key: "comma"): SendToPreviousWorkspace,
+              (modifiers: [Super, Alt], key: "period"): SendToNextWorkspace,
+
+              (modifiers: [Super, Alt], key: "w"): SwitchOutput(Up),
+              (modifiers: [Super, Alt], key: "a"): SwitchOutput(Left),
+              (modifiers: [Super, Alt], key: "s"): SwitchOutput(Down),
+              (modifiers: [Super, Alt], key: "d"): SwitchOutput(Right),
+              (modifiers: [Super, Shift, Alt], key: "w"): MoveToOutput(Up),
+              (modifiers: [Super, Shift, Alt], key: "a"): MoveToOutput(Left),
+              (modifiers: [Super, Shift, Alt], key: "s"): MoveToOutput(Down),
+              (modifiers: [Super, Shift, Alt], key: "d"): MoveToOutput(Right),
+              (modifiers: [Super, Ctrl, Alt], key: "Left"): MigrateWorkspaceToOutput(Left),
+              (modifiers: [Super, Ctrl, Alt], key: "Right"): MigrateWorkspaceToOutput(Right),
+              (modifiers: [Super, Ctrl, Alt], key: "Up"): MigrateWorkspaceToOutput(Up),
+              (modifiers: [Super, Ctrl, Alt], key: "Down"): MigrateWorkspaceToOutput(Down),
+              (modifiers: [Super, Ctrl, Alt], key: "w"): MigrateWorkspaceToOutput(Up),
+              (modifiers: [Super, Ctrl, Alt], key: "a"): MigrateWorkspaceToOutput(Left),
+              (modifiers: [Super, Ctrl, Alt], key: "s"): MigrateWorkspaceToOutput(Down),
+              (modifiers: [Super, Ctrl, Alt], key: "d"): MigrateWorkspaceToOutput(Right),
+
+              (modifiers: [Super, Shift], key: "1"): Disable,
+              (modifiers: [Super, Shift], key: "2"): Disable,
+              (modifiers: [Super, Shift], key: "3"): Spawn("cosmic-screenshot-fullscreen"),
+              (modifiers: [Super, Shift], key: "4"): System(Screenshot),
+              (modifiers: [Super, Shift], key: "5"): System(Screenshot),
+              (modifiers: [Super, Shift], key: "6"): Spawn("kooha"),
+              (modifiers: [Super, Shift], key: "7"): Disable,
+              (modifiers: [Super, Shift], key: "8"): Disable,
+              (modifiers: [Super, Shift], key: "9"): Disable,
+              (modifiers: [Super, Shift], key: "0"): Disable,
+
+              (modifiers: [Super, Ctrl], key: "1"): MoveToWorkspace(1),
+              (modifiers: [Super, Ctrl], key: "2"): MoveToWorkspace(2),
+              (modifiers: [Super, Ctrl], key: "3"): MoveToWorkspace(3),
+              (modifiers: [Super, Ctrl], key: "4"): MoveToWorkspace(4),
+              (modifiers: [Super, Ctrl], key: "5"): MoveToWorkspace(5),
+              (modifiers: [Super, Ctrl], key: "6"): MoveToWorkspace(6),
+              (modifiers: [Super, Ctrl], key: "7"): MoveToWorkspace(7),
+              (modifiers: [Super, Ctrl], key: "8"): MoveToWorkspace(8),
+              (modifiers: [Super, Ctrl], key: "9"): MoveToWorkspace(9),
+              (modifiers: [Super, Ctrl], key: "0"): MoveToLastWorkspace,
+
+              (modifiers: [Super, Alt], key: "1"): SendToWorkspace(1),
+              (modifiers: [Super, Alt], key: "2"): SendToWorkspace(2),
+              (modifiers: [Super, Alt], key: "3"): SendToWorkspace(3),
+              (modifiers: [Super, Alt], key: "4"): SendToWorkspace(4),
+              (modifiers: [Super, Alt], key: "5"): SendToWorkspace(5),
+              (modifiers: [Super, Alt], key: "6"): SendToWorkspace(6),
+              (modifiers: [Super, Alt], key: "7"): SendToWorkspace(7),
+              (modifiers: [Super, Alt], key: "8"): SendToWorkspace(8),
+              (modifiers: [Super, Alt], key: "9"): SendToWorkspace(9),
+              (modifiers: [Super, Alt], key: "0"): SendToLastWorkspace,
+          }'';
   };
+
+  # Note: When `my.desktop.cosmic.macosKeys = true`, `modules/desktop/macos-keys.nix` activates
+  # native pure-Rust `xremap` (`cosmic` Wayland backend) so `Super` acts as macOS Cmd in apps,
+  # COSMIC Terminal, and Zed while `Super+Shift+V`, `Super+Space`, `Super+Tab`, `Super+1..9`,
+  # and `Option+WASD` pass cleanly to `cosmic-comp`.
 
   # Native COSMIC compositor window, workspace & trackpad defaults:
   # - Auto-tiling enabled per-workspace by default (`Super+Y` toggles any workspace freely)
@@ -352,7 +452,8 @@ let
           (appid: "^(xdg-desktop-portal-gtk|gcr-prompter|pinentry.*)$", title: ".*", enabled: true),
           (appid: ".*", title: "(?i)^picture[- ]in[- ]picture$", enabled: true),
           (appid: "^(firefox|org\\.mozilla\\.firefox)$", title: "^(Library|About Mozilla Firefox|Page Info|Extension:.*)$", enabled: true),
-          (appid: "^(google-chrome|Google-chrome|com\\.google\\.Chrome)$", title: "^(Task Manager|Bitwarden|Sign in.*)$", enabled: true),
+          (appid: "^(chrome|crx)[-_]nngceckbapebfimnlniiiahkandclblb(-.*)?$", title: ".*", enabled: true),
+          (appid: "^(google-chrome|Google-chrome|com\\.google\\.Chrome)$", title: "^(Task Manager|Bitwarden.*|Extension:.*|Sign in.*)$", enabled: true),
           (appid: "^(?i)steam$", title: "^(|Friends List|Steam Settings|Special Offers|Sign in to Steam|Properties|Screenshot Manager|Game Recording|Add Non-Steam Game|Steam - News|Steam - Self Updater|Updating Steam.*|Shader Pre-Caching.*|Launch Option.*|.*Guard.*|notificationtoasts_\\d+_desktop)$", enabled: true),
       ]'';
   };
@@ -409,88 +510,9 @@ let
     '';
   };
 
-  # Event-driven 3-mode laptop lid & sleep guard (zero-fork pure Bash + systemd-inhibit):
-  #   ~/.local/state/aurora-controls/lid_mode:
-  #     "suspend"   -> normal logind lid & idle suspend (no inhibitor)
-  #     "awake"     -> inhibit idle + sleep + lid-close (Caffeine / Keep Awake)
-  #     "clamshell" -> inhibit lid-close + sleep (stay awake with lid closed)
-  auroraLidGuard = pkgs.writeShellApplication {
-    name = "aurora-lid-guard";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.systemd
-    ];
-    text = ''
-      state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/aurora-controls"
-      mkdir -p "$state_dir"
-      mode_file="$state_dir/lid_mode"
-
-      wake_fifo="''${XDG_RUNTIME_DIR:-/tmp}/aurora-lid-guard.wake"
-      rm -f "$wake_fifo"
-      mkfifo -m 600 "$wake_fifo"
-      exec 3<>"$wake_fifo"
-
-      inhibitor_pid=""
-      current_mode=""
-
-      stop_inhibitor() {
-        if [ -n "$inhibitor_pid" ] && kill -0 "$inhibitor_pid" 2>/dev/null; then
-          kill "$inhibitor_pid" 2>/dev/null || true
-          wait "$inhibitor_pid" 2>/dev/null || true
-        fi
-        inhibitor_pid=""
-      }
-
-      trap 'stop_inhibitor; exec 3>&-; rm -f "$wake_fifo"' EXIT INT TERM
-
-      apply_mode() {
-        local want="suspend" raw=""
-        if [ -r "$mode_file" ]; then
-          IFS= read -r raw < "$mode_file" || true
-          raw="''${raw//[[:space:]]/}"
-          case "$raw" in
-            awake|caffeine)   want="awake" ;;
-            clamshell|ignore) want="clamshell" ;;
-            *)                want="suspend" ;;
-          esac
-        fi
-
-        if [ "$want" = "$current_mode" ]; then
-          if [ "$want" = "suspend" ] || { [ -n "$inhibitor_pid" ] && kill -0 "$inhibitor_pid" 2>/dev/null; }; then
-            return
-          fi
-        fi
-
-        stop_inhibitor
-        current_mode="$want"
-
-        case "$want" in
-          awake)
-            systemd-inhibit \
-              --what=idle:sleep:handle-lid-switch \
-              --who="Aurora Control Center" \
-              --why="Keep Awake mode enabled" \
-              sleep infinity &
-            inhibitor_pid="$!"
-            ;;
-          clamshell)
-            systemd-inhibit \
-              --what=handle-lid-switch:sleep \
-              --who="Aurora Control Center" \
-              --why="Clamshell lid-closed mode enabled" \
-              sleep infinity &
-            inhibitor_pid="$!"
-            ;;
-        esac
-      }
-
-      while true; do
-        apply_mode
-        # Pure event-driven blocking wait (0 wakeups/hr); wakes immediately via wake_fifo.
-        IFS= read -r -u 3 || true
-      done
-    '';
-  };
+  # Pure-Rust `aurora-lid-guard` binary is shipped by `pkgs.cosmic-applet-aurora` and holds
+  # standard freedesktop `org.freedesktop.ScreenSaver.Inhibit` (for cosmic-idle display/lock)
+  # plus `org.freedesktop.login1.Manager.Inhibit` (for lid-close/suspend) cleanly with 0 wakeups/hr.
 
   # Compact density, global GTK theme sync, and minimalist macOS-style window headers.
   tkSeedRules = mkSeedRules "%h/.config/cosmic/com.system76.CosmicTk/v1" {
@@ -840,7 +862,7 @@ in
 
     security.pam.services.cosmic-greeter = {
       enableGnomeKeyring = true;
-      fprintAuth = lib.mkForce true;
+      fprintAuth = lib.mkIf config.services.fprintd.enable (lib.mkForce true);
     }
     // lib.optionalAttrs config.my.isAurora (
       let
@@ -893,13 +915,16 @@ in
       cosmic-applet-aurora
     ];
 
-    systemd.user.services.aurora-lid-guard = lib.mkIf config.my.hardware.laptop {
-      description = "Aurora 3-Mode Laptop Lid & Sleep Guard (COSMIC)";
+    systemd.user.services.aurora-lid-guard = {
+      description = "Aurora Sleep & Laptop Lid Guard (COSMIC)";
       partOf = [ "graphical-session.target" ];
-      after = [ "graphical-session.target" ];
+      after = [
+        "graphical-session.target"
+        "dbus.socket"
+      ];
       wantedBy = [ "graphical-session.target" ];
       serviceConfig = {
-        ExecStart = "${auroraLidGuard}/bin/aurora-lid-guard";
+        ExecStart = "${pkgs.cosmic-applet-aurora}/bin/aurora-lid-guard";
         Restart = "on-failure";
         RestartSec = 3;
       };

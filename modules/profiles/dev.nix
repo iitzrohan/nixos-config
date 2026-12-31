@@ -95,6 +95,22 @@ let
     }
   );
 
+  zedKeymapMacos = pkgs.writeText "zed-keymap.json" (
+    builtins.toJSON [
+      {
+        context = "Terminal";
+        bindings = {
+          "ctrl-c" = "terminal::Copy";
+          "ctrl-v" = "terminal::Paste";
+          "super-c" = [
+            "terminal::SendKeystroke"
+            "ctrl-c"
+          ];
+        };
+      }
+    ]
+  );
+
   # Standard NixOS-native per-user local dev CA trust manager (Caddy, mkcert, step).
   # Keeps machine-generated local CAs out of NixOS Git repos while trusting them across:
   # - Chrome (~/.pki/nssdb) & Firefox (~/.mozilla/firefox/*/cert9.db) via NSS `certutil`
@@ -306,6 +322,12 @@ in
             "d %h/.config/zed 0755 - - -"
             "d %h/.config/zed/themes 0755 - - -"
             "C %h/.config/zed/settings.json 0644 ${user} ${group} - ${zedSettings}"
+          ]
+          ++ lib.optionals (
+            (config.my.desktop.cosmic.enable && config.my.desktop.cosmic.macosKeys)
+            || (config.my.desktop.niriNoctalia.enable && config.my.desktop.niriNoctalia.macosKeys)
+          ) [
+            "C %h/.config/zed/keymap.json 0644 ${user} ${group} - ${zedKeymapMacos}"
           ]
           ++ lib.optionals config.my.desktop.niriNoctalia.enable [
             "d %h/.config/noctalia/templates/zed 0755 - - -"

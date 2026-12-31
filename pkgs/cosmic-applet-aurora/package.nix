@@ -19,7 +19,7 @@ rustPlatform.buildRustPackage {
     ];
   };
 
-  cargoHash = "sha256-8bosHaVo3bn2phaZbROB+MUdP6YddAui06LvMz/hKzM=";
+  cargoHash = "sha256-pB56/OCoQpCUnQgGGDPC3Ohnuns/xvIHE6oh/p8Ue08=";
 
   nativeBuildInputs = [
     libcosmicAppHook

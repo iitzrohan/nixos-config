@@ -189,7 +189,7 @@ tomlFormat.generate "noctalia-config.toml" ({
     };
     clock = {
       type = "clock";
-      format = "{:%a %b %d  %I:%M:%S %p}";
+      format = "{:%a %b %d  %I:%M %p}";
       tooltip_format = "{:%A, %d %B %Y}";
     };
   };
@@ -288,7 +288,7 @@ tomlFormat.generate "noctalia-config.toml" ({
   shell = {
     polkit_agent = true;
     setup_wizard_enabled = false;
-    time_format = "{:%I:%M:%S %p}";
+    time_format = "{:%I:%M %p}";
     niri_overview_type_to_launch_enabled = true;
     niri_overview_close_on_launch_enabled = true;
     popup_borders = true;

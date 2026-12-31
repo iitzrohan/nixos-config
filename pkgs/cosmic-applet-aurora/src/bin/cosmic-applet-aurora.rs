@@ -30,6 +30,8 @@ const CONTROL_CENTER_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" w
 const COLOR_MIC: Color = Color::from_rgb(1.0, 0.624, 0.039);
 const COLOR_CAMERA: Color = Color::from_rgb(0.188, 0.820, 0.345);
 const COLOR_SCREEN: Color = Color::from_rgb(0.039, 0.518, 1.0);
+// Warm Vorssaint/Caffeine amber-orange icon tint while Keep Awake is active.
+const COLOR_AWAKE: Color = Color::from_rgb(0.984, 0.640, 0.145);
 
 fn privacy_dot<'a, M: 'a>(color: Color, size: f32) -> Element<'a, M> {
     widget::container(space::horizontal().width(size).height(size))
@@ -127,6 +129,7 @@ struct ControlSnapshot {
     night_light_temp: u32,
     display: DisplayModeInfo,
     lid_mode: String,
+    has_lid: bool,
     charge_limit: Option<u32>,
     has_charge_limit: bool,
     has_aurora_bless: bool,
@@ -200,6 +203,29 @@ fn state_dir() -> PathBuf {
             PathBuf::from(home).join(".local/state")
         });
     base.join("aurora-controls")
+}
+
+fn runtime_state_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .join("aurora-controls")
+}
+
+fn read_lid_mode() -> String {
+    if let Ok(rt) = fs::read_to_string(runtime_state_dir().join("lid_mode"))
+        && matches!(rt.trim(), "awake" | "caffeine")
+    {
+        return "awake".into();
+    }
+    match fs::read_to_string(state_dir().join("lid_mode"))
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
+        Some("clamshell" | "ignore") => "clamshell".into(),
+        _ => "suspend".into(),
+    }
 }
 
 fn cosmic_comp_dir() -> PathBuf {
@@ -412,10 +438,8 @@ fn collect_snapshot(sensors: &HardwareSensors) -> ControlSnapshot {
     s.night_light = read_flag("night_light", false);
     s.night_light_temp = read_u32_state("night_light_temp", 3800).clamp(2500, 5500);
     s.display = query_display_mode();
-    s.lid_mode = fs::read_to_string(state_dir().join("lid_mode"))
-        .unwrap_or_else(|_| "suspend".into())
-        .trim()
-        .to_string();
+    s.lid_mode = read_lid_mode();
+    s.has_lid = sensors.battery.is_some() || std::path::Path::new("/proc/acpi/button/lid").exists();
 
     s.charge_limit = sensors.battery.as_ref().and_then(|b| b.charge_limit_pct);
     s.has_charge_limit = s.charge_limit.is_some() && cmd_exists("aurora-charge-limit");
@@ -720,7 +744,23 @@ impl cosmic::Application for AuroraControlApplet {
             }
             Message::SetLidMode(mode) => {
                 self.lid_mode = mode;
-                write_atomic(&state_dir(), "lid_mode", &format!("{}\n", mode.as_str()));
+                self.snap.lid_mode = mode.as_str().into();
+                let rt_file = runtime_state_dir().join("lid_mode");
+                match mode {
+                    LidMode::Awake => {
+                        // Session-only Caffeine override (resets cleanly to Suspend on reboot).
+                        write_atomic(&runtime_state_dir(), "lid_mode", "awake\n");
+                        if let Ok(persisted) = fs::read_to_string(state_dir().join("lid_mode"))
+                            && matches!(persisted.trim(), "awake" | "caffeine")
+                        {
+                            write_atomic(&state_dir(), "lid_mode", "suspend\n");
+                        }
+                    }
+                    LidMode::Suspend | LidMode::Clamshell => {
+                        let _ = fs::remove_file(&rt_file);
+                        write_atomic(&state_dir(), "lid_mode", &format!("{}\n", mode.as_str()));
+                    }
+                }
                 wake_fifo("aurora-lid-guard.wake");
             }
             Message::BootMacOsNext => {
@@ -814,8 +854,9 @@ impl cosmic::Application for AuroraControlApplet {
         let show_cam = !self.kernel_cam_mic_dot && !self.privacy.camera_apps.is_empty();
         let show_mic = !self.kernel_cam_mic_dot && !self.privacy.mic_apps.is_empty();
         let show_screen = !self.privacy.screen_apps.is_empty();
+        let awake_tint = self.lid_mode == LidMode::Awake;
 
-        if !show_cam && !show_mic && !show_screen {
+        if !show_cam && !show_mic && !show_screen && !awake_tint {
             let btn = self
                 .core
                 .applet
@@ -824,8 +865,25 @@ impl cosmic::Application for AuroraControlApplet {
             return widget::autosize::autosize(btn, widget::Id::unique()).into();
         }
 
+        let cc_icon: Element<'_, Self::Message> = if awake_tint {
+            tinted_icon(CONTROL_CENTER_SVG, f32::from(icon_w), COLOR_AWAKE)
+        } else {
+            icon::icon(handle).size(icon_w).into()
+        };
+
+        if !show_cam && !show_mic && !show_screen {
+            let btn = button::custom(
+                widget::container(cc_icon)
+                    .center_x(Length::Fixed(f32::from(icon_w + 2 * pad_x)))
+                    .center_y(Length::Fixed(f32::from(icon_h + 2 * pad_y))),
+            )
+            .padding(0)
+            .class(theme::Button::AppletIcon)
+            .on_press_down(Message::TogglePopup);
+            return widget::autosize::autosize(btn, widget::Id::unique()).into();
+        }
+
         let dot_sz = (icon_h as f32 * 0.42).clamp(6.0, 10.0);
-        let cc_icon = icon::icon(handle).size(icon_w);
         let mut content = row![].align_y(Alignment::Center).spacing(4);
         if show_cam {
             content = content.push(privacy_dot(COLOR_CAMERA, dot_sz));
@@ -843,6 +901,7 @@ impl cosmic::Application for AuroraControlApplet {
                 .center_y(Length::Fixed(f32::from(icon_h + 2 * pad_y)))
                 .padding([0, pad_x]),
         )
+        .padding(0)
         .class(theme::Button::AppletIcon)
         .on_press_down(Message::TogglePopup);
 
@@ -1168,10 +1227,20 @@ impl cosmic::Application for AuroraControlApplet {
                 };
 
                 let lid_desc = match self.lid_mode {
-                    LidMode::Suspend => "Normal suspend on idle & lid close",
-                    LidMode::Awake => "Keep screen & system awake (Caffeine)",
-                    LidMode::Clamshell => "Stay awake with lid closed (docked)",
+                    LidMode::Suspend if self.snap.has_lid => "Normal COSMIC sleep & lid rules",
+                    LidMode::Suspend => "Normal COSMIC sleep & screen blanking",
+                    LidMode::Awake => "Screen & system awake (resets on reboot)",
+                    LidMode::Clamshell => "Stays awake lid-closed (screen still locks)",
                 };
+
+                let mut mode_buttons = row![
+                    lid_btn("Suspend", LidMode::Suspend),
+                    lid_btn("Keep Awake", LidMode::Awake),
+                ]
+                .spacing(4);
+                if self.snap.has_lid {
+                    mode_buttons = mode_buttons.push(lid_btn("Clamshell", LidMode::Clamshell));
+                }
 
                 pwr = pwr.push(
                     column![
@@ -1185,17 +1254,16 @@ impl cosmic::Application for AuroraControlApplet {
                                     COL_AMBER
                                 }
                             ),
-                            text::body("Lid & Sleep Guard"),
+                            text::body(if self.snap.has_lid {
+                                "Lid & Sleep Guard"
+                            } else {
+                                "Sleep Guard"
+                            }),
                         ]
                         .align_y(Alignment::Center)
                         .spacing(6),
                         text::caption(lid_desc).class(theme::Text::Color(COL_MUTED)),
-                        row![
-                            lid_btn("Suspend", LidMode::Suspend),
-                            lid_btn("Keep Awake", LidMode::Awake),
-                            lid_btn("Clamshell", LidMode::Clamshell),
-                        ]
-                        .spacing(4),
+                        mode_buttons,
                     ]
                     .spacing(4),
                 );

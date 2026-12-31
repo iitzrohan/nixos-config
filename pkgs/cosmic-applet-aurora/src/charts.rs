@@ -30,6 +30,10 @@ pub const ICON_FAN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="
 
 pub const ICON_DISK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" fill-rule="evenodd" d="M3 2.5A1.5 1.5 0 0 1 4.5 1h7A1.5 1.5 0 0 1 13 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13.5v-11Zm1.5 0v11h7v-11h-7ZM8 4.25a2.75 2.75 0 1 0 0 5.5 2.75 2.75 0 0 0 0-5.5ZM8 6a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-2 5.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"/></svg>"##;
 
+pub const ICON_NET: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M5.25 2.25a.75.75 0 0 1 1.06 0l2.75 2.75a.75.75 0 1 1-1.06 1.06L6.5 4.56v6.69a.75.75 0 0 1-1.5 0V4.56L3.5 6.06A.75.75 0 0 1 2.44 5l2.81-2.75Zm5.5 11.5a.75.75 0 0 1-1.06 0L6.94 11a.75.75 0 1 1 1.06-1.06l1.5 1.5V4.75a.75.75 0 0 1 1.5 0v6.69l1.5-1.5A.75.75 0 1 1 13.56 11l-2.81 2.75Z"/></svg>"##;
+
+pub const ICON_SETTINGS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" fill-rule="evenodd" d="M6.86 1.25a1.15 1.15 0 0 1 2.28 0l.23 1.13a5.5 5.5 0 0 1 1.22.5l.96-.64a1.15 1.15 0 0 1 1.61 1.61l-.64.96c.22.38.39.79.5 1.22l1.13.23a1.15 1.15 0 0 1 0 2.28l-1.13.23c-.11.43-.28.84-.5 1.22l.64.96a1.15 1.15 0 0 1-1.61 1.61l-.96-.64c-.38.22-.79.39-1.22.5l-.23 1.13a1.15 1.15 0 0 1-2.28 0l-.23-1.13a5.5 5.5 0 0 1-1.22-.5l-.96.64a1.15 1.15 0 0 1-1.61-1.61l.64-.96a5.5 5.5 0 0 1-.5-1.22l-1.13-.23a1.15 1.15 0 0 1 0-2.28l1.13-.23c.11-.43.28-.84.5-1.22l-.64-.96a1.15 1.15 0 0 1 1.61-1.61l.96.64c.38-.22.79-.39 1.22-.5l.23-1.13ZM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg>"##;
+
 pub const ICON_SUN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M8 1a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 1Zm0 11a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 12ZM1 8a.75.75 0 0 1 .75-.75h1.5a.75.75 0 0 1 0 1.5h-1.5A.75.75 0 0 1 1 8Zm11 0a.75.75 0 0 1 .75-.75h1.5a.75.75 0 0 1 0 1.5h-1.5A.75.75 0 0 1 12 8ZM3.05 3.05a.75.75 0 0 1 1.06 0l1.06 1.06a.75.75 0 1 1-1.06 1.06L3.05 4.11a.75.75 0 0 1 0-1.06Zm7.78 7.78a.75.75 0 0 1 1.06 0l1.06 1.06a.75.75 0 0 1-1.06 1.06l-1.06-1.06a.75.75 0 0 1 0-1.06Zm2.12-7.78a.75.75 0 0 1 0 1.06l-1.06 1.06a.75.75 0 1 1-1.06-1.06l1.06-1.06a.75.75 0 0 1 1.06 0Zm-7.78 7.78a.75.75 0 0 1 0 1.06l-1.06 1.06a.75.75 0 1 1-1.06-1.06l1.06-1.06a.75.75 0 0 1 1.06 0ZM8 4.75a3.25 3.25 0 1 0 0 6.5 3.25 3.25 0 0 0 0-6.5Z"/></svg>"##;
 
 pub const ICON_TRUETONE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" fill-rule="evenodd" d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM8 3a5 5 0 0 1 0 10V3Z"/></svg>"##;
@@ -56,6 +60,22 @@ pub const ICON_PIN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="
 
 pub const ICON_CLOSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M4.22 4.22a.75.75 0 0 1 1.06 0L8 6.94l2.72-2.72a.75.75 0 1 1 1.06 1.06L9.06 8l2.72 2.72a.75.75 0 1 1-1.06 1.06L8 9.06l-2.72 2.72a.75.75 0 0 1-1.06-1.06L6.94 8 4.22 5.28a.75.75 0 0 1 0-1.06Z"/></svg>"##;
 
+pub const ICON_IMAGE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" fill-rule="evenodd" d="M2.5 2A1.5 1.5 0 0 0 1 3.5v9A1.5 1.5 0 0 0 2.5 14h11a1.5 1.5 0 0 0 1.5-1.5v-9A1.5 1.5 0 0 0 13.5 2h-11Zm0 1.5h11v6.2l-2.7-2.7a.75.75 0 0 0-1.06 0L6.5 10.24 5.03 8.77a.75.75 0 0 0-1.06 0L2.5 10.24V3.5Zm0 9v-.14l2-2 1.47 1.47a.75.75 0 0 0 1.06 0l3.24-3.24 3.23 3.23v.68h-11ZM5.75 5a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5Z"/></svg>"##;
+
+pub const ICON_LINK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M6.75 11.75a.75.75 0 0 1 0 1.5H5a3.75 3.75 0 0 1 0-7.5h1.75a.75.75 0 0 1 0 1.5H5a2.25 2.25 0 0 0 0 4.5h1.75Zm2.5-6a.75.75 0 0 1 0-1.5H11a3.75 3.75 0 0 1 0 7.5H9.25a.75.75 0 0 1 0-1.5H11a2.25 2.25 0 0 0 0-4.5H9.25ZM5 8.75a.75.75 0 0 1 0-1.5h6a.75.75 0 0 1 0 1.5H5Z"/></svg>"##;
+
+pub const ICON_FILE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" fill-rule="evenodd" d="M3.5 1.5A1.5 1.5 0 0 0 2 3v10a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 14 13V5.62a1.5 1.5 0 0 0-.44-1.06l-2.62-2.62A1.5 1.5 0 0 0 9.88 1.5H3.5ZM3.5 3h5.75v2.5A1.25 1.25 0 0 0 10.5 6.75h2v6.25h-9V3Z"/></svg>"##;
+
+pub const ICON_EYE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" fill-rule="evenodd" d="M8 3.25C4.5 3.25 1.75 5.6 1 8c.75 2.4 3.5 4.75 7 4.75s6.25-2.35 7-4.75c-.75-2.4-3.5-4.75-7-4.75Zm0 1.5c2.65 0 4.77 1.65 5.44 3.25-.67 1.6-2.79 3.25-5.44 3.25S3.23 9.6 2.56 8C3.23 6.4 5.35 4.75 8 4.75Zm0 1.5a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5Z"/></svg>"##;
+
+pub const ICON_SAVE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M8 1.75a.75.75 0 0 1 .75.75v6.44l1.97-1.97a.75.75 0 1 1 1.06 1.06l-3.25 3.25a.75.75 0 0 1-1.06 0L4.22 8.03a.75.75 0 0 1 1.06-1.06l1.97 1.97V2.5A.75.75 0 0 1 8 1.75ZM2.5 11.75a.75.75 0 0 1 .75.75v.75h9.5v-.75a.75.75 0 0 1 1.5 0v1.5a.75.75 0 0 1-.75.75h-11a.75.75 0 0 1-.75-.75v-1.5a.75.75 0 0 1 .75-.75Z"/></svg>"##;
+
+pub const ICON_EXTERNAL: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M9.25 2a.75.75 0 0 0 0 1.5h2.19L7.22 7.72a.75.75 0 1 0 1.06 1.06l4.22-4.22v2.19a.75.75 0 0 0 1.5 0v-4a.75.75 0 0 0-.75-.75h-4ZM3.5 3.5A1.5 1.5 0 0 0 2 5v7.5A1.5 1.5 0 0 0 3.5 14H11a1.5 1.5 0 0 0 1.5-1.5V9.75a.75.75 0 0 0-1.5 0v2.75H3.5V5h2.75a.75.75 0 0 0 0-1.5H3.5Z"/></svg>"##;
+
+pub const ICON_PAUSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M4.25 2.5A1.25 1.25 0 0 0 3 3.75v8.5a1.25 1.25 0 0 0 2.5 0v-8.5A1.25 1.25 0 0 0 4.25 2.5Zm7.5 0a1.25 1.25 0 0 0-1.25 1.25v8.5a1.25 1.25 0 0 0 2.5 0v-8.5a1.25 1.25 0 0 0-1.25-1.25Z"/></svg>"##;
+
+pub const ICON_PLAY: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M4.1 2.4a.85.85 0 0 1 1.28-.74l8.2 4.86a.85.85 0 0 1 0 1.46l-8.2 4.86A.85.85 0 0 1 4.1 12.1V2.4Z"/></svg>"##;
+
 pub fn tinted_icon<'a, M: 'a>(bytes: &'static [u8], size: f32, color: Color) -> Element<'a, M> {
     widget::svg(svg::Handle::from_memory(bytes))
         .width(Length::Fixed(size))
@@ -70,12 +90,12 @@ pub fn tinted_icon<'a, M: 'a>(bytes: &'static [u8], size: f32, color: Color) -> 
 /// across Dark/Light modes and Compact/Standard/Spacious densities.
 pub fn frosted_card<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
     widget::container(content)
-        .padding([7, 10])
+        .padding([8, 11])
         .width(Length::Fill)
         .class(theme::Container::Custom(Box::new(|t| {
             let c = t.cosmic();
             let mut bg = Color::from(c.background(t.transparent).component.base);
-            bg.a = if c.is_dark { 0.32 } else { 0.48 };
+            bg.a = if c.is_dark { 0.34 } else { 0.50 };
             let mut border_col = Color::from(c.background(t.transparent).divider);
             border_col.a = if c.is_dark { 0.30 } else { 0.22 };
             widget::container::Style {
@@ -89,6 +109,76 @@ pub fn frosted_card<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
             }
         })))
         .into()
+}
+
+fn draw_series(
+    frame: &mut canvas::Frame<Renderer>,
+    samples: &[f32],
+    max_val: f32,
+    color: Color,
+    w: f32,
+    h: f32,
+    pad_x: f32,
+    pad_y: f32,
+    stroke_width: f32,
+    fill_alpha: f32,
+    show_dot: bool,
+) {
+    if samples.is_empty() {
+        return;
+    }
+    let inner_w = (w - pad_x * 2.0).max(1.0);
+    let inner_h = (h - pad_y * 2.0).max(1.0);
+    let scale = max_val.max(1.0);
+    let n = samples.len();
+
+    let points: Vec<Point> = if n == 1 {
+        let y = h - pad_y - (samples[0] / scale).clamp(0.0, 1.0) * inner_h;
+        vec![Point::new(pad_x, y), Point::new(w - pad_x, y)]
+    } else {
+        samples
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| {
+                let x = pad_x + (i as f32 / (n - 1) as f32) * inner_w;
+                let norm = (v / scale).clamp(0.0, 1.0);
+                let y = h - pad_y - norm * inner_h;
+                Point::new(x, y)
+            })
+            .collect()
+    };
+
+    let mut area = canvas::path::Builder::new();
+    let bottom_y = h - pad_y + 1.0;
+    area.move_to(Point::new(points[0].x, bottom_y));
+    for pt in &points {
+        area.line_to(*pt);
+    }
+    area.line_to(Point::new(points[points.len() - 1].x, bottom_y));
+    area.close();
+
+    frame.fill(&area.build(), Color { a: fill_alpha, ..color });
+
+    let mut line = canvas::path::Builder::new();
+    line.move_to(points[0]);
+    for pt in &points[1..] {
+        line.line_to(*pt);
+    }
+    frame.stroke(
+        &line.build(),
+        canvas::Stroke::default()
+            .with_color(color)
+            .with_width(stroke_width)
+            .with_line_cap(canvas::LineCap::Round)
+            .with_line_join(canvas::LineJoin::Round),
+    );
+
+    if show_dot && let Some(&last) = points.last() {
+        let halo = canvas::Path::circle(last, 4.0);
+        frame.fill(&halo, Color { a: 0.28, ..color });
+        let dot = canvas::Path::circle(last, 2.2);
+        frame.fill(&dot, color);
+    }
 }
 
 /// GPU-rendered smooth area line chart for both the top-bar mini sparkline and popover telemetry cards.
@@ -141,7 +231,6 @@ impl<M> canvas::Program<M, Theme, Renderer> for AreaChart {
             return vec![frame.into_geometry()];
         }
 
-        // Subtle chart surface & hairline guides for popover cards
         if self.show_grid {
             let bg = canvas::Path::rounded_rectangle(Point::ORIGIN, Size::new(w, h), 6.0.into());
             frame.fill(&bg, Color::from_rgba(1.0, 1.0, 1.0, 0.035));
@@ -153,7 +242,6 @@ impl<M> canvas::Program<M, Theme, Renderer> for AreaChart {
                 frame.stroke(&line, canvas::Stroke::default().with_color(guide).with_width(1.0));
             }
         } else {
-            // Subtle baseline for top-bar mini sparkline
             let base = canvas::Path::line(Point::new(0.0, h - 1.0), Point::new(w, h - 1.0));
             frame.stroke(
                 &base,
@@ -163,80 +251,98 @@ impl<M> canvas::Program<M, Theme, Renderer> for AreaChart {
             );
         }
 
-        if self.samples.is_empty() {
-            return vec![frame.into_geometry()];
-        }
-
         let pad_x = if self.show_grid { 4.0 } else { 1.0 };
         let pad_y = if self.show_grid { 4.0 } else { 2.0 };
-        let inner_w = (w - pad_x * 2.0).max(1.0);
-        let inner_h = (h - pad_y * 2.0).max(1.0);
-        let scale = self.max_val.max(1.0);
-        let n = self.samples.len();
+        let fill_alpha = if self.show_grid { 0.22 } else { 0.26 };
 
-        let points: Vec<Point> = if n == 1 {
-            let y = h - pad_y - (self.samples[0] / scale).clamp(0.0, 1.0) * inner_h;
-            vec![Point::new(pad_x, y), Point::new(w - pad_x, y)]
-        } else {
-            self.samples
-                .iter()
-                .enumerate()
-                .map(|(i, &v)| {
-                    let x = pad_x + (i as f32 / (n - 1) as f32) * inner_w;
-                    let norm = (v / scale).clamp(0.0, 1.0);
-                    // Keep a subtle 1px floor visibility when >0
-                    let y = h - pad_y - norm * inner_h;
-                    Point::new(x, y)
-                })
-                .collect()
-        };
-
-        // Translucent area fill underneath the curve
-        let mut area = canvas::path::Builder::new();
-        let bottom_y = h - pad_y + 1.0;
-        area.move_to(Point::new(points[0].x, bottom_y));
-        for pt in &points {
-            area.line_to(*pt);
-        }
-        area.line_to(Point::new(points[points.len() - 1].x, bottom_y));
-        area.close();
-
-        let fill_color = Color {
-            a: if self.show_grid { 0.22 } else { 0.26 },
-            ..self.color
-        };
-        frame.fill(&area.build(), fill_color);
-
-        // Crisp foreground stroke line
-        let mut line = canvas::path::Builder::new();
-        line.move_to(points[0]);
-        for pt in &points[1..] {
-            line.line_to(*pt);
-        }
-        frame.stroke(
-            &line.build(),
-            canvas::Stroke::default()
-                .with_color(self.color)
-                .with_width(self.stroke_width)
-                .with_line_cap(canvas::LineCap::Round)
-                .with_line_join(canvas::LineJoin::Round),
+        draw_series(
+            &mut frame,
+            &self.samples,
+            self.max_val,
+            self.color,
+            w,
+            h,
+            pad_x,
+            pad_y,
+            self.stroke_width,
+            fill_alpha,
+            self.show_grid,
         );
-
-        // Soft glowing live tip dot on popover cards
-        if self.show_grid
-            && let Some(&last) = points.last()
-        {
-            let halo = canvas::Path::circle(last, 4.0);
-            frame.fill(&halo, Color { a: 0.28, ..self.color });
-            let dot = canvas::Path::circle(last, 2.2);
-            frame.fill(&dot, self.color);
-        }
 
         vec![frame.into_geometry()]
     }
 }
 
-/// Crisp GPU-rendered rounded fill bar (used for top-bar RAM micro-bar & popover storage bar).
+/// Dual-series GPU-rendered area chart (e.g. Network Download/Upload, Disk Read/Write).
+#[derive(Debug, Clone)]
+pub struct DualAreaChart {
+    pub primary: Vec<f32>,
+    pub secondary: Vec<f32>,
+    pub max_val: f32,
+    pub primary_color: Color,
+    pub secondary_color: Color,
+}
+
+impl<M> canvas::Program<M, Theme, Renderer> for DualAreaChart {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry<Renderer>> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let w = bounds.width;
+        let h = bounds.height;
+        if w <= 2.0 || h <= 2.0 {
+            return vec![frame.into_geometry()];
+        }
+
+        let bg = canvas::Path::rounded_rectangle(Point::ORIGIN, Size::new(w, h), 6.0.into());
+        frame.fill(&bg, Color::from_rgba(1.0, 1.0, 1.0, 0.035));
+
+        let guide = Color::from_rgba(1.0, 1.0, 1.0, 0.065);
+        for frac in [0.25_f32, 0.5, 0.75] {
+            let y = h * frac;
+            let line = canvas::Path::line(Point::new(4.0, y), Point::new(w - 4.0, y));
+            frame.stroke(&line, canvas::Stroke::default().with_color(guide).with_width(1.0));
+        }
+
+        draw_series(
+            &mut frame,
+            &self.secondary,
+            self.max_val,
+            self.secondary_color,
+            w,
+            h,
+            4.0,
+            4.0,
+            1.5,
+            0.14,
+            true,
+        );
+        draw_series(
+            &mut frame,
+            &self.primary,
+            self.max_val,
+            self.primary_color,
+            w,
+            h,
+            4.0,
+            4.0,
+            1.75,
+            0.20,
+            true,
+        );
+
+        vec![frame.into_geometry()]
+    }
+}
+
+/// Crisp GPU-rendered rounded fill bar (used for top-bar RAM micro-bar, per-core bars & storage bars).
 #[derive(Debug, Clone, Copy)]
 pub struct FillBar {
     pub fraction: f32,
@@ -265,10 +371,68 @@ impl<M> canvas::Program<M, Theme, Renderer> for FillBar {
         let track = canvas::Path::rounded_rectangle(Point::ORIGIN, Size::new(w, h), r.into());
         frame.fill(&track, Color::from_rgba(1.0, 1.0, 1.0, 0.14));
 
-        let fill_w = (w * self.fraction.clamp(0.0, 1.0)).max(if self.fraction > 0.01 { h } else { 0.0 });
+        let fill_w =
+            (w * self.fraction.clamp(0.0, 1.0)).max(if self.fraction > 0.01 { h } else { 0.0 });
         if fill_w > 0.5 {
-            let fill = canvas::Path::rounded_rectangle(Point::ORIGIN, Size::new(fill_w, h), r.into());
+            let fill =
+                canvas::Path::rounded_rectangle(Point::ORIGIN, Size::new(fill_w, h), r.into());
             frame.fill(&fill, self.color);
+        }
+
+        vec![frame.into_geometry()]
+    }
+}
+
+/// Multi-segment horizontal breakdown bar (macOS Activity Monitor style memory breakdown).
+#[derive(Debug, Clone)]
+pub struct SegmentedBar {
+    pub segments: Vec<(f32, Color)>,
+}
+
+impl<M> canvas::Program<M, Theme, Renderer> for SegmentedBar {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry<Renderer>> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let w = bounds.width;
+        let h = bounds.height;
+        if w <= 2.0 || h <= 1.0 {
+            return vec![frame.into_geometry()];
+        }
+
+        let r = (h / 2.0).min(4.0);
+        let track = canvas::Path::rounded_rectangle(Point::ORIGIN, Size::new(w, h), r.into());
+        frame.fill(&track, Color::from_rgba(1.0, 1.0, 1.0, 0.12));
+
+        let mut x = 0.0_f32;
+        let gap = 1.5_f32;
+        for (idx, &(frac, color)) in self.segments.iter().enumerate() {
+            let seg_w = (w * frac.clamp(0.0, 1.0)).min((w - x).max(0.0));
+            if seg_w < 1.5 {
+                continue;
+            }
+            let draw_w = if idx + 1 < self.segments.len() {
+                (seg_w - gap).max(1.0)
+            } else {
+                seg_w
+            };
+            let rect = canvas::Path::rounded_rectangle(
+                Point::new(x, 0.0),
+                Size::new(draw_w, h),
+                (r * 0.75).into(),
+            );
+            frame.fill(&rect, color);
+            x += seg_w;
+            if x >= w {
+                break;
+            }
         }
 
         vec![frame.into_geometry()]
@@ -282,8 +446,45 @@ pub fn area_chart<'a, M: 'a>(chart: AreaChart, width: Length, height: f32) -> El
         .into()
 }
 
-pub fn fill_bar<'a, M: 'a>(fraction: f32, color: Color, width: Length, height: f32) -> Element<'a, M> {
+pub fn dual_area_chart<'a, M: 'a>(
+    primary: Vec<f32>,
+    secondary: Vec<f32>,
+    max_val: f32,
+    primary_color: Color,
+    secondary_color: Color,
+    width: Length,
+    height: f32,
+) -> Element<'a, M> {
+    canvas::Canvas::new(DualAreaChart {
+        primary,
+        secondary,
+        max_val,
+        primary_color,
+        secondary_color,
+    })
+    .width(width)
+    .height(Length::Fixed(height))
+    .into()
+}
+
+pub fn fill_bar<'a, M: 'a>(
+    fraction: f32,
+    color: Color,
+    width: Length,
+    height: f32,
+) -> Element<'a, M> {
     canvas::Canvas::new(FillBar { fraction, color })
+        .width(width)
+        .height(Length::Fixed(height))
+        .into()
+}
+
+pub fn segmented_bar<'a, M: 'a>(
+    segments: Vec<(f32, Color)>,
+    width: Length,
+    height: f32,
+) -> Element<'a, M> {
+    canvas::Canvas::new(SegmentedBar { segments })
         .width(width)
         .height(Length::Fixed(height))
         .into()
