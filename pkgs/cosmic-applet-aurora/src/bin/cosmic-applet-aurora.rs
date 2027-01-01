@@ -947,7 +947,7 @@ impl cosmic::Application for AuroraControlApplet {
         let mut body = column![]
             .spacing(7)
             .padding([10, 0])
-            .width(Length::Fixed(318.0));
+            .width(Length::Fill);
 
         // Active macOS-style Privacy "In Use" card (hidden completely when idle)
         if self.privacy.any_active() {
@@ -1524,10 +1524,7 @@ impl cosmic::Application for AuroraControlApplet {
             }
         }
 
-        self.core
-            .applet
-            .popup_container(widget::container(body))
-            .into()
+        self.core.applet.popup_container(body).into()
     }
 }
 

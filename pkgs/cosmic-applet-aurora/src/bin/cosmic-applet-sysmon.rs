@@ -12,7 +12,7 @@ use cosmic::{
     app::{Core, Task},
     applet,
     cosmic_config::{self, Config, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry},
-    iced::{Alignment, Background, Color, Event, Font, Length, Size, Subscription, window},
+    iced::{Alignment, Color, Event, Font, Length, Size, Subscription, window},
     surface, theme,
     widget::{self, button, column, divider, row, scrollable, space, text, toggler},
 };
@@ -20,8 +20,8 @@ use cosmic_applet_aurora::{
     charts::{
         AreaChart, COL_AMBER, COL_CORAL, COL_EMERALD, COL_MUTED, COL_ORANGE, COL_SAPPHIRE, COL_SKY,
         COL_VIOLET, ICON_BATTERY, ICON_CPU, ICON_DISK, ICON_FAN, ICON_NET, ICON_POWER, ICON_RAM,
-        ICON_SETTINGS, ICON_TEMP, area_chart, dual_area_chart, fill_bar, frosted_card,
-        segmented_bar, tinted_icon,
+        ICON_SETTINGS, ICON_TEMP, area_chart, dual_area_chart, fill_bar, framed_level_gauge,
+        framed_mini_chart, frosted_card, segmented_bar, stacked_rate_badge, tinted_icon,
     },
     sensors::{
         CpuClusterTopology, HardwareSensors, MemBreakdown, SensorPaths, WifiLink,
@@ -35,10 +35,9 @@ use sysinfo::{
 };
 
 const APP_ID: &str = "io.github.aurora.SysMonApplet";
-const CONFIG_VERSION: u64 = 2;
+const CONFIG_VERSION: u64 = 3;
 const HISTORY_LEN: usize = 36;
 const BAR_GRAPH_LEN: usize = 20;
-const POPUP_WIDTH: f32 = 376.0;
 
 fn main() -> cosmic::iced::Result {
     cosmic::applet::run::<SysMonApplet>(())
@@ -52,31 +51,6 @@ enum Tab {
     Network,
     Disk,
     Settings,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BarStyle {
-    Graphs,
-    Icons,
-    Text,
-}
-
-impl BarStyle {
-    fn from_str(s: &str) -> Self {
-        match s.trim() {
-            "icons" => Self::Icons,
-            "text" => Self::Text,
-            _ => Self::Graphs,
-        }
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Graphs => "graphs",
-            Self::Icons => "icons",
-            Self::Text => "text",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,9 +83,8 @@ struct DiskVolume {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, CosmicConfigEntry)]
-#[version = 2]
+#[version = 3]
 struct SysMonConfig {
-    bar_style: String,
     show_cpu: bool,
     show_cpu_freq: bool,
     show_cpu_temp: bool,
@@ -122,14 +95,12 @@ struct SysMonConfig {
     show_fan: bool,
     show_net: bool,
     show_disk: bool,
-    use_mono_font: bool,
     poll_interval_secs: u64,
 }
 
 impl Default for SysMonConfig {
     fn default() -> Self {
         Self {
-            bar_style: "graphs".into(),
             show_cpu: true,
             show_cpu_freq: false,
             show_cpu_temp: true,
@@ -140,7 +111,6 @@ impl Default for SysMonConfig {
             show_fan: false,
             show_net: true,
             show_disk: false,
-            use_mono_font: true,
             poll_interval_secs: 3,
         }
     }
@@ -217,7 +187,6 @@ enum Message {
     ApplyPreset(BarPreset),
     ResetDefaults,
     ResetNetSession,
-    SetBarStyle(BarStyle),
     SetPollInterval(u64),
     SetShowCpu(bool),
     SetShowCpuFreq(bool),
@@ -229,7 +198,6 @@ enum Message {
     SetShowFan(bool),
     SetShowNet(bool),
     SetShowDisk(bool),
-    SetUseMonoFont(bool),
     OpenMonitor,
 }
 
@@ -315,16 +283,35 @@ fn signal_label(dbm: i32) -> (&'static str, Color) {
 }
 
 fn resolve_proc_name(comm: &str, cmd: &[OsString]) -> String {
-    // When Linux truncates /proc/<pid>/comm at 15 chars (or wraps binaries as .foo-wrapped),
-    // inspect argv[0] basename cleanly so applets & apps show their real names.
+    // When Linux truncates /proc/<pid>/comm at 15 chars, wraps binaries as .foo-wrapped,
+    // or Chromium/Electron rewrites argv[0] to include space-separated flags (like
+    // `--render-node-override=/dev/dri/renderD128`), inspect only the executable token.
     let candidate = cmd
         .first()
-        .and_then(|arg| Path::new(arg).file_name())
-        .map(|f| f.to_string_lossy().into_owned())
+        .and_then(|arg| {
+            let s = arg.to_string_lossy();
+            let exe = s.split_whitespace().next()?;
+            Path::new(exe)
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+        })
         .filter(|s| !s.is_empty() && s != "sh" && s != "bash" && s != "env")
         .unwrap_or_else(|| comm.to_string());
 
-    clean_proc_name(&candidate)
+    let cleaned = clean_proc_name(&candidate);
+    if cleaned.eq_ignore_ascii_case("electron") || cleaned.starts_with("electron-") {
+        for arg in cmd {
+            let lower = arg.to_string_lossy().to_ascii_lowercase();
+            if lower.contains("bitwarden") {
+                return "Bitwarden".into();
+            } else if lower.contains("antigravity") {
+                return "Antigravity".into();
+            } else if lower.contains("vscode") || lower.contains("code") {
+                return "VS Code".into();
+            }
+        }
+    }
+    cleaned
 }
 
 fn clean_proc_name(raw: &str) -> String {
@@ -385,19 +372,6 @@ fn clean_proc_name(raw: &str) -> String {
     }
 }
 
-fn bar_divider<'a>(height: f32) -> Element<'a, Message> {
-    widget::container(space::horizontal().width(1.0).height(height))
-        .class(theme::Container::Custom(Box::new(|t| {
-            let mut c = Color::from(t.cosmic().background(t.transparent).on);
-            c.a = 0.14;
-            widget::container::Style {
-                background: Some(Background::Color(c)),
-                ..Default::default()
-            }
-        })))
-        .into()
-}
-
 fn is_real_mount(mount: &str, fs_type: &str) -> bool {
     if matches!(
         fs_type,
@@ -429,7 +403,6 @@ impl SysMonApplet {
     fn save_all_config(&mut self) {
         if let Some(h) = &self.config_handler {
             let cfg = self.config.clone();
-            let _ = self.config.set_bar_style(h, cfg.bar_style);
             let _ = self.config.set_show_cpu(h, cfg.show_cpu);
             let _ = self.config.set_show_cpu_freq(h, cfg.show_cpu_freq);
             let _ = self.config.set_show_cpu_temp(h, cfg.show_cpu_temp);
@@ -440,7 +413,6 @@ impl SysMonApplet {
             let _ = self.config.set_show_fan(h, cfg.show_fan);
             let _ = self.config.set_show_net(h, cfg.show_net);
             let _ = self.config.set_show_disk(h, cfg.show_disk);
-            let _ = self.config.set_use_mono_font(h, cfg.use_mono_font);
             let _ = self.config.set_poll_interval_secs(h, cfg.poll_interval_secs);
         }
     }
@@ -782,9 +754,6 @@ impl SysMonApplet {
 
     fn bar_label(&self, s: String, color: Option<Color>) -> Element<'_, Message> {
         let mut txt = self.core.applet.text(s);
-        if self.config.use_mono_font {
-            txt = txt.font(Font::MONOSPACE);
-        }
         if let Some(c) = color {
             txt = txt.class(theme::Text::Color(c));
         }
@@ -1023,14 +992,6 @@ impl cosmic::Application for SysMonApplet {
                 self.peak_rx_bps = 0.0;
                 self.peak_tx_bps = 0.0;
             }
-            Message::SetBarStyle(style) => {
-                let s = style.as_str().to_string();
-                if let Some(h) = &self.config_handler {
-                    let _ = self.config.set_bar_style(h, s);
-                } else {
-                    self.config.bar_style = s;
-                }
-            }
             Message::SetPollInterval(secs) => {
                 let v = secs.clamp(2, 5);
                 if let Some(h) = &self.config_handler {
@@ -1109,13 +1070,6 @@ impl cosmic::Application for SysMonApplet {
                     self.config.show_disk = v;
                 }
             }
-            Message::SetUseMonoFont(v) => {
-                if let Some(h) = &self.config_handler {
-                    let _ = self.config.set_use_mono_font(h, v);
-                } else {
-                    self.config.use_mono_font = v;
-                }
-            }
             Message::OpenMonitor => {
                 let _ = Command::new("cosmic-monitor")
                     .stdin(Stdio::null())
@@ -1133,30 +1087,44 @@ impl cosmic::Application for SysMonApplet {
     }
 
     fn view(&self) -> Element<'_, Self::Message> {
-        let style = BarStyle::from_str(&self.config.bar_style);
         let (_, icon_h) = self.core.applet.suggested_size(true);
         let (pad_major, pad_minor) = self.core.applet.suggested_padding(true);
         let horizontal = self.core.applet.is_horizontal();
         let sys_theme = self.core.system_theme();
         let cosmic = sys_theme.cosmic();
         let theme_spacing = cosmic.spacing;
+        let is_dark = cosmic.is_dark;
 
         let accent = Color::from(cosmic.accent_color());
         let fg_on = Color::from(cosmic.background(sys_theme.transparent).on);
-        let fg_muted = Color { a: 0.65, ..fg_on };
+        let fg_icon = Color {
+            a: if is_dark { 0.88 } else { 0.82 },
+            ..fg_on
+        };
+        let fg_muted = Color {
+            a: if is_dark { 0.72 } else { 0.64 },
+            ..fg_on
+        };
+        let border_idle = Color {
+            a: if is_dark { 0.78 } else { 0.68 },
+            ..fg_on
+        };
 
-        let icon_sz = (f32::from(icon_h) * 0.85).max(13.5);
-        let spark_w = (f32::from(icon_h) * 2.15).round();
-        let spark_h = (f32::from(icon_h) * 0.90).round();
-        let ram_bar_w = (f32::from(icon_h) * 1.45).round();
-        let ram_bar_h = (f32::from(icon_h) * 0.32).clamp(4.5, 8.0);
-        let div_h = (f32::from(icon_h) * 0.72).clamp(10.0, 22.0);
-        let inner_gap = theme_spacing.space_xxs.clamp(4, 7);
-        let group_gap = theme_spacing.space_xs.clamp(7, 12);
+        // Exact 14px optical grid shared with MacBatteryBadge & native COSMIC panel glyphs
+        let gauge_h = (f32::from(icon_h) * 0.875).round().max(14.0);
+        let icon_sz = gauge_h;
+        let cpu_chart_w = (gauge_h * 2.0).round();
+        let ram_gauge_w = (gauge_h * 0.72).round().max(10.0);
+        let net_h = (f32::from(icon_h) * 1.25).round().max(20.0);
+        let net_w = (net_h * 2.30).round().max(46.0);
+
+        let icon_gap = theme_spacing.space_xxxs.clamp(4, 5);
+        let gauge_gap = (icon_gap + 1).clamp(5, 6);
+        let group_gap = theme_spacing.space_s.clamp(13, 16);
         let target_h = f32::from(icon_h + 2 * pad_minor);
 
         if !horizontal {
-            let mut stack = column![].align_x(Alignment::Center).spacing(inner_gap);
+            let mut stack = column![].align_x(Alignment::Center).spacing(icon_gap);
             if self.config.show_cpu {
                 let c = (self.cpu_pct >= 75.0).then(|| load_color(self.cpu_pct, accent));
                 stack = stack.push(self.bar_label(format!("{:.0}%", self.cpu_pct), c));
@@ -1195,292 +1163,215 @@ impl cosmic::Application for SysMonApplet {
                 .into();
         }
 
-        if style == BarStyle::Text {
-            let mut segments: Vec<(String, Option<Color>)> = Vec::new();
-            if self.config.show_cpu {
-                segments.push((
-                    format!("CPU {:>2.0}%", self.cpu_pct),
-                    (self.cpu_pct >= 75.0).then(|| load_color(self.cpu_pct, accent)),
-                ));
-            }
-            if self.config.show_cpu_freq && self.cpu_freq_ghz > 0.05 {
-                segments.push((format!("{:.1}GHz", self.cpu_freq_ghz), Some(fg_muted)));
-            }
-            if self.config.show_cpu_temp
-                && let Some(t) = self.sensors.soc_die_temp_c.or(self.sensors.cpu_temp_c)
-            {
-                segments.push((format!("{:.0}°C", t), (t >= 74.0).then(|| temp_color(t))));
-            }
-            if self.config.show_gpu_temp
-                && let Some(t) = self.sensors.gpu_temp_c
-            {
-                segments.push((
-                    format!("GPU {:.0}°C", t),
-                    (t >= 74.0).then(|| temp_color(t)),
-                ));
-            }
-            if self.config.show_power
-                && let Some(w) = self.sensors.system_power_w
-            {
-                segments.push((format!("{:.1}W", w), (w >= 20.0).then(|| power_color(w))));
-            }
-            if self.config.show_ram {
-                let label = if self.config.ram_in_gib {
-                    format!("RAM {:.1}G", self.ram_used_gib)
-                } else {
-                    format!("RAM {:.0}%", self.ram_pct)
-                };
-                segments.push((
-                    label,
-                    (self.ram_pct >= 80.0).then(|| load_color(self.ram_pct, accent)),
-                ));
-            }
-            if self.config.show_fan
-                && let Some(rpm) = self.sensors.fan_rpm
-            {
-                segments.push((format!("{rpm}rpm"), None));
-            }
-            if self.config.show_net {
-                segments.push((
-                    format!(
-                        "↓{} ↑{}",
-                        format_bytes_short(self.net_rx_bps),
-                        format_bytes_short(self.net_tx_bps)
-                    ),
-                    None,
-                ));
-            }
-            if self.config.show_disk {
-                segments.push((
-                    format!(
-                        "R:{} W:{}",
-                        format_bytes_short(self.disk_read_bps),
-                        format_bytes_short(self.disk_write_bps)
-                    ),
-                    None,
-                ));
-            }
-            if segments.is_empty() {
-                segments.push(("SysMon".into(), None));
-            }
+        let mut strip = row![].align_y(Alignment::Center).spacing(group_gap);
+        let mut any_shown = false;
 
-            let mut strip = row![].align_y(Alignment::Center).spacing(inner_gap);
-            for (idx, (label, color)) in segments.into_iter().enumerate() {
-                if idx > 0 {
-                    strip = strip.push(self.bar_label("·".into(), Some(fg_muted)));
-                }
-                strip = strip.push(self.bar_label(label, color));
-            }
-            let btn = button::custom(
-                widget::container(strip)
-                    .center_y(Length::Fixed(target_h))
-                    .padding([0, pad_major]),
-            )
-            .class(theme::Button::AppletIcon)
-            .on_press_down(Message::TogglePopup);
-            return widget::autosize::autosize(btn, widget::Id::new("aurora-sysmon-autosize"))
-                .into();
-        }
-
-        let mut groups: Vec<Element<'_, Message>> = Vec::new();
-        let show_graphs = style == BarStyle::Graphs;
-
-        // 1. CPU
+        // 1. CPU — crisp symbolic chip + battery-matched 14px framed micro-chart + native %
         if self.config.show_cpu || (self.config.show_cpu_freq && self.cpu_freq_ghz > 0.05) {
             let cpu_alert = self.cpu_pct >= 75.0;
             let graph_col = load_color(self.cpu_pct, accent);
-            let icon_col = if cpu_alert { graph_col } else { fg_muted };
+            let icon_col = if cpu_alert { graph_col } else { fg_icon };
+            let border_col = if cpu_alert {
+                Color { a: 0.92, ..graph_col }
+            } else {
+                border_idle
+            };
+
             let mut r = row![tinted_icon(ICON_CPU, icon_sz, icon_col)]
                 .align_y(Alignment::Center)
-                .spacing(inner_gap);
-
-            if show_graphs && self.config.show_cpu {
-                let start = self.cpu_history.len().saturating_sub(BAR_GRAPH_LEN);
-                let recent: Vec<f32> = self.cpu_history.iter().skip(start).copied().collect();
-                r = r.push(area_chart(
-                    AreaChart::mini(recent, 100.0, graph_col),
-                    Length::Fixed(spark_w),
-                    spark_h,
-                ));
-            }
+                .spacing(gauge_gap);
 
             if self.config.show_cpu {
+                let start = self.cpu_history.len().saturating_sub(BAR_GRAPH_LEN);
+                let recent: Vec<f32> = self.cpu_history.iter().skip(start).copied().collect();
+                r = r.push(framed_mini_chart(
+                    recent,
+                    100.0,
+                    graph_col,
+                    border_col,
+                    fg_on,
+                    is_dark,
+                    cpu_chart_w,
+                    gauge_h,
+                ));
                 r = r.push(self.bar_label(
-                    format!("{:>2.0}%", self.cpu_pct),
+                    format!("{:.0}%", self.cpu_pct),
                     cpu_alert.then_some(graph_col),
                 ));
             }
             if self.config.show_cpu_freq && self.cpu_freq_ghz > 0.05 {
                 r = r.push(self.bar_label(format!("{:.1}GHz", self.cpu_freq_ghz), Some(fg_muted)));
             }
-            groups.push(r.into());
+            strip = strip.push(r);
+            any_shown = true;
         }
 
-        // 2. Thermal + Power + Fan
-        let soc_temp = self
-            .config
-            .show_cpu_temp
-            .then(|| self.sensors.soc_die_temp_c.or(self.sensors.cpu_temp_c))
-            .flatten();
-        let gpu_temp = self
-            .config
-            .show_gpu_temp
-            .then_some(self.sensors.gpu_temp_c)
-            .flatten();
-        let power_w = self
-            .config
-            .show_power
-            .then_some(self.sensors.system_power_w)
-            .flatten();
-        let fan_rpm = self
-            .config
-            .show_fan
-            .then_some(self.sensors.fan_rpm)
-            .flatten();
-
-        if soc_temp.is_some() || gpu_temp.is_some() || power_w.is_some() || fan_rpm.is_some() {
-            let mut r = row![].align_y(Alignment::Center).spacing(inner_gap);
-            let mut first = true;
-
-            if let Some(t) = soc_temp {
-                let hot = t >= 74.0;
-                let tc = temp_color(t);
-                r = r.push(tinted_icon(ICON_TEMP, icon_sz, if hot { tc } else { fg_muted }));
-                r = r.push(self.bar_label(format!("{:.0}°", t), hot.then_some(tc)));
-                first = false;
-            }
-            if let Some(gt) = gpu_temp {
-                if !first {
-                    r = r.push(space::horizontal().width(inner_gap));
-                }
-                let hot = gt >= 74.0;
-                let gc = temp_color(gt);
-                r = r.push(self.bar_label(format!("G {:.0}°", gt), hot.then_some(gc)));
-                first = false;
-            }
-            if let Some(w) = power_w {
-                if !first {
-                    r = r.push(space::horizontal().width(inner_gap));
-                }
-                let high = w >= 20.0;
-                let pc = power_color(w);
-                r = r.push(tinted_icon(
-                    ICON_POWER,
-                    icon_sz * 0.92,
-                    if high { pc } else { fg_muted },
-                ));
-                r = r.push(self.bar_label(format!("{:.1}W", w), high.then_some(pc)));
-                first = false;
-            }
-            if let Some(rpm) = fan_rpm {
-                if !first {
-                    r = r.push(space::horizontal().width(inner_gap));
-                }
-                r = r.push(tinted_icon(
-                    ICON_FAN,
-                    icon_sz * 0.92,
-                    if rpm > 0 { accent } else { fg_muted },
-                ));
-                r = r.push(self.bar_label(format!("{rpm}"), None));
-            }
-            groups.push(r.into());
+        // 2. SoC Temperature
+        if self.config.show_cpu_temp
+            && let Some(t) = self.sensors.soc_die_temp_c.or(self.sensors.cpu_temp_c)
+        {
+            let hot = t >= 74.0;
+            let tc = temp_color(t);
+            strip = strip.push(
+                row![
+                    tinted_icon(ICON_TEMP, icon_sz, if hot { tc } else { fg_icon }),
+                    self.bar_label(format!("{:.0}°", t), hot.then_some(tc)),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(icon_gap),
+            );
+            any_shown = true;
         }
 
-        // 3. Memory
+        // 3. Optional GPU Temperature
+        if self.config.show_gpu_temp
+            && let Some(gt) = self.sensors.gpu_temp_c
+        {
+            let hot = gt >= 74.0;
+            let gc = temp_color(gt);
+            strip = strip.push(
+                row![
+                    tinted_icon(ICON_TEMP, icon_sz, if hot { gc } else { fg_icon }),
+                    self.bar_label(format!("G {:.0}°", gt), hot.then_some(gc)),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(icon_gap),
+            );
+            any_shown = true;
+        }
+
+        // 4. System Power
+        if self.config.show_power
+            && let Some(w) = self.sensors.system_power_w
+        {
+            let high = w >= 20.0;
+            let pc = power_color(w);
+            strip = strip.push(
+                row![
+                    tinted_icon(ICON_POWER, icon_sz, if high { pc } else { fg_icon }),
+                    self.bar_label(format!("{:.1}W", w), high.then_some(pc)),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(icon_gap),
+            );
+            any_shown = true;
+        }
+
+        // 5. Optional Fan RPM
+        if self.config.show_fan
+            && let Some(rpm) = self.sensors.fan_rpm
+        {
+            strip = strip.push(
+                row![
+                    tinted_icon(ICON_FAN, icon_sz, if rpm > 0 { accent } else { fg_icon }),
+                    self.bar_label(format!("{rpm}"), None),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(icon_gap),
+            );
+            any_shown = true;
+        }
+
+        // 6. Memory — crisp symbolic module + battery-matched 14px vertical level capsule + value
         if self.config.show_ram {
             let ram_alert = self.ram_pct >= 80.0;
             let bar_col = load_color(self.ram_pct, accent);
-            let mut r = row![tinted_icon(
-                ICON_RAM,
-                icon_sz,
-                if ram_alert { bar_col } else { fg_muted }
-            )]
-            .align_y(Alignment::Center)
-            .spacing(inner_gap);
-            if show_graphs {
-                r = r.push(fill_bar(
-                    self.ram_pct / 100.0,
-                    bar_col,
-                    Length::Fixed(ram_bar_w),
-                    ram_bar_h,
-                ));
-            }
+            let border_col = if ram_alert {
+                Color { a: 0.92, ..bar_col }
+            } else {
+                border_idle
+            };
             let label = if self.config.ram_in_gib {
                 format!("{:.1}G", self.ram_used_gib)
             } else {
-                format!("{:>2.0}%", self.ram_pct)
+                format!("{:.0}%", self.ram_pct)
             };
-            r = r.push(self.bar_label(label, ram_alert.then_some(bar_col)));
-            groups.push(r.into());
+            strip = strip.push(
+                row![
+                    tinted_icon(ICON_RAM, icon_sz, if ram_alert { bar_col } else { fg_icon }),
+                    framed_level_gauge(
+                        self.ram_pct / 100.0,
+                        bar_col,
+                        border_col,
+                        fg_on,
+                        is_dark,
+                        ram_gauge_w,
+                        gauge_h,
+                    ),
+                    self.bar_label(label, ram_alert.then_some(bar_col)),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(gauge_gap),
+            );
+            any_shown = true;
         }
 
-        // 4. Network
+        // 7. Network — compact 2-line stacked ↓ / ↑ badge (iStat Menus / macOS Stats style)
         if self.config.show_net {
-            let rx_col = if self.net_rx_bps >= 100_000.0 {
+            let rx_col = if self.net_rx_bps >= 10_000.0 {
                 COL_EMERALD
             } else {
                 fg_muted
             };
-            let tx_col = if self.net_tx_bps >= 100_000.0 {
+            let tx_col = if self.net_tx_bps >= 10_000.0 {
                 accent
             } else {
                 fg_muted
             };
-            let r = row![
-                row![
-                    self.bar_label("↓".into(), Some(rx_col)),
-                    self.bar_label(format_bytes_short(self.net_rx_bps), None),
-                ]
-                .align_y(Alignment::Center)
-                .spacing(2),
-                row![
-                    self.bar_label("↑".into(), Some(tx_col)),
-                    self.bar_label(format_bytes_short(self.net_tx_bps), None),
-                ]
-                .align_y(Alignment::Center)
-                .spacing(2),
-            ]
-            .align_y(Alignment::Center)
-            .spacing(inner_gap + 2);
-            groups.push(r.into());
+            strip = strip.push(stacked_rate_badge(
+                format_bytes_short(self.net_rx_bps),
+                format_bytes_short(self.net_tx_bps),
+                rx_col,
+                tx_col,
+                fg_on,
+                true,
+                net_w,
+                net_h,
+            ));
+            any_shown = true;
         }
 
-        // 5. Optional Disk I/O
+        // 8. Optional Disk I/O — compact 2-line stacked R / W badge
         if self.config.show_disk {
-            let r = row![
-                tinted_icon(ICON_DISK, icon_sz * 0.92, fg_muted),
-                self.bar_label(
-                    format!(
-                        "{}/{}",
+            let rd_col = if self.disk_read_bps >= 500_000.0 {
+                COL_SKY
+            } else {
+                fg_muted
+            };
+            let wr_col = if self.disk_write_bps >= 500_000.0 {
+                COL_AMBER
+            } else {
+                fg_muted
+            };
+            strip = strip.push(
+                row![
+                    tinted_icon(ICON_DISK, icon_sz, fg_icon),
+                    stacked_rate_badge(
                         format_bytes_short(self.disk_read_bps),
-                        format_bytes_short(self.disk_write_bps)
+                        format_bytes_short(self.disk_write_bps),
+                        rd_col,
+                        wr_col,
+                        fg_on,
+                        false,
+                        net_w,
+                        net_h,
                     ),
-                    None,
-                ),
-            ]
-            .align_y(Alignment::Center)
-            .spacing(inner_gap);
-            groups.push(r.into());
+                ]
+                .align_y(Alignment::Center)
+                .spacing(icon_gap),
+            );
+            any_shown = true;
         }
 
-        if groups.is_empty() {
-            groups.push(
+        if !any_shown {
+            strip = strip.push(
                 row![
-                    tinted_icon(ICON_CPU, icon_sz, fg_muted),
+                    tinted_icon(ICON_CPU, icon_sz, fg_icon),
                     self.bar_label("SysMon".into(), None),
                 ]
                 .align_y(Alignment::Center)
-                .spacing(inner_gap)
-                .into(),
+                .spacing(icon_gap),
             );
-        }
-
-        let mut strip = row![].align_y(Alignment::Center).spacing(group_gap);
-        for (idx, group) in groups.into_iter().enumerate() {
-            if idx > 0 {
-                strip = strip.push(bar_divider(div_h));
-            }
-            strip = strip.push(group);
         }
 
         let btn = button::custom(
@@ -1565,12 +1456,9 @@ impl cosmic::Application for SysMonApplet {
         ]
         .spacing(8)
         .padding([10, 0])
-        .width(Length::Fixed(POPUP_WIDTH));
+        .width(Length::Fill);
 
-        self.core
-            .applet
-            .popup_container(widget::container(body))
-            .into()
+        self.core.applet.popup_container(body).into()
     }
 }
 
@@ -2351,24 +2239,7 @@ impl SysMonApplet {
     }
 
     fn view_settings_tab(&self) -> Element<'_, Message> {
-        let current_style = BarStyle::from_str(&self.config.bar_style);
         let active_preset = self.current_preset();
-
-        let style_btn = |label: &'static str, target: BarStyle| {
-            button::custom(
-                text::caption(label)
-                    .width(Length::Fill)
-                    .align_x(Alignment::Center),
-            )
-            .width(Length::Fill)
-            .padding([4, 6])
-            .class(if current_style == target {
-                theme::Button::Suggested
-            } else {
-                theme::Button::Standard
-            })
-            .on_press(Message::SetBarStyle(target))
-        };
 
         let preset_btn = |label: &'static str, target: BarPreset| {
             button::custom(
@@ -2402,10 +2273,10 @@ impl SysMonApplet {
             .on_press(Message::SetPollInterval(secs))
         };
 
-        let style_card = frosted_card(
+        let preset_card = frosted_card(
             column![
                 row![
-                    text::caption("Top Bar Style").class(theme::Text::Color(COL_MUTED)),
+                    text::caption("Quick Presets").class(theme::Text::Color(COL_MUTED)),
                     space::horizontal(),
                     button::custom(text::caption("Reset Defaults"))
                         .padding([2, 7])
@@ -2413,13 +2284,6 @@ impl SysMonApplet {
                         .on_press(Message::ResetDefaults),
                 ]
                 .align_y(Alignment::Center),
-                row![
-                    style_btn("Graphs", BarStyle::Graphs),
-                    style_btn("Icons", BarStyle::Icons),
-                    style_btn("Text", BarStyle::Text),
-                ]
-                .spacing(4),
-                text::caption("Quick Presets").class(theme::Text::Color(COL_MUTED)),
                 row![
                     preset_btn("Minimal", BarPreset::Minimal),
                     preset_btn("Balanced", BarPreset::Balanced),
@@ -2486,13 +2350,8 @@ impl SysMonApplet {
             .into(),
         );
 
-        let behavior_card = frosted_card(
+        let cadence_card = frosted_card(
             column![
-                toggle_row(
-                    "Monospace Bar Numbers",
-                    self.config.use_mono_font,
-                    Message::SetUseMonoFont,
-                ),
                 text::caption("Idle Bar Refresh Rate").class(theme::Text::Color(COL_MUTED)),
                 row![
                     cadence_btn("2s Fast", 2),
@@ -2506,7 +2365,7 @@ impl SysMonApplet {
         );
 
         scrollable(
-            column![style_card, metrics_card, behavior_card].spacing(8),
+            column![preset_card, metrics_card, cadence_card].spacing(8),
         )
         .height(Length::Fixed(420.0))
         .into()
@@ -2529,19 +2388,30 @@ mod tests {
 
         let cmd3 = vec![OsString::from("/nix/store/xyz/bin/cosmic-applets")];
         assert_eq!(resolve_proc_name("cosmic-applets", &cmd3), "COSMIC Applets");
+
+        // Space-packed argv[0] with --render-node-override=/dev/dri/renderD128
+        let cmd4 = vec![OsString::from(
+            "/nix/store/abc-chrome/chrome --type=gpu-process --render-node-override=/dev/dri/renderD128 --crashpad-handler",
+        )];
+        assert_eq!(resolve_proc_name("chrome", &cmd4), "Chrome");
+
+        // Electron helper belonging to Bitwarden
+        let cmd5 = vec![
+            OsString::from("/nix/store/abc-electron/libexec/electron/electron"),
+            OsString::from("--user-data-dir=/home/user/.config/Bitwarden"),
+        ];
+        assert_eq!(resolve_proc_name("electron", &cmd5), "Bitwarden");
     }
 
     #[test]
-    fn defaults_match_balanced_with_net_and_mono() {
+    fn defaults_match_balanced_with_net() {
         let cfg = SysMonConfig::default();
-        assert_eq!(cfg.bar_style, "graphs");
         assert!(cfg.show_cpu);
         assert!(cfg.show_cpu_temp);
         assert!(cfg.show_power);
         assert!(cfg.show_ram);
         assert!(cfg.ram_in_gib);
         assert!(cfg.show_net);
-        assert!(cfg.use_mono_font);
         assert_eq!(cfg.poll_interval_secs, 3);
     }
 }

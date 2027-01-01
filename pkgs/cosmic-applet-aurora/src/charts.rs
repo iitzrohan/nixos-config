@@ -2,7 +2,10 @@ use std::rc::Rc;
 
 use cosmic::{
     Element, Renderer, Theme,
-    iced::{Background, Border, Color, Length, Point, Rectangle, Size, mouse},
+    iced::{
+        Background, Border, Color, Font, Length, Pixels, Point, Rectangle, Size, alignment,
+        font::Weight, mouse,
+    },
     theme,
     widget::{self, canvas, svg},
 };
@@ -17,18 +20,18 @@ pub const COL_ORANGE: Color = Color::from_rgb(0.984, 0.573, 0.235); // #FB923C
 pub const COL_CORAL: Color = Color::from_rgb(0.973, 0.443, 0.443); // #F87171
 pub const COL_MUTED: Color = Color::from_rgb(0.631, 0.631, 0.667); // #A1A1AA
 
-// Crisp 16x16 Retina vector metric & control glyphs (tinted dynamically via theme::Svg::Custom)
-pub const ICON_CPU: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M5.5 1a.75.75 0 0 1 .75.75V3h1.5V1.75a.75.75 0 0 1 1.5 0V3h.75A2 2 0 0 1 12 5v.75h1.25a.75.75 0 0 1 0 1.5H12v1.5h1.25a.75.75 0 0 1 0 1.5H12V11a2 2 0 0 1-2 2h-.75v1.25a.75.75 0 0 1-1.5 0V13h-1.5v1.25a.75.75 0 0 1-1.5 0V13H4a2 2 0 0 1-2-2v-.75H.75a.75.75 0 0 1 0-1.5H2v-1.5H.75a.75.75 0 0 1 0-1.5H2V5a2 2 0 0 1 2-2h.75V1.75A.75.75 0 0 1 5.5 1ZM4 4.5a.5.5 0 0 0-.5.5v6a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5V5a.5.5 0 0 0-.5-.5H4Zm1.5 1.5h3a.5.5 0 0 1 .5.5v3a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-3a.5.5 0 0 1 .5-.5Z"/></svg>"##;
+// Standard Lucide (ISC) hardware glyphs on 24x24 grid (stroke 2.0, matching COSMIC & Temp/Power optical weight)
+pub const ICON_CPU: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v2M12 2v2M17 20v2M17 2v2M2 12h2M2 17h2M2 7h2M20 12h2M20 17h2M20 7h2M7 20v2M7 2v2"/><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6" rx="0.5"/></svg>"##;
 
-pub const ICON_TEMP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" fill-rule="evenodd" d="M8 1a2.5 2.5 0 0 0-2.5 2.5v5.36a3.75 3.75 0 1 0 5 0V3.5A2.5 2.5 0 0 0 8 1ZM7 3.5a1 1 0 1 1 2 0v6.05l.28.2a2.25 2.25 0 1 1-2.56 0l.28-.2V3.5Zm1 6.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5Z"/></svg>"##;
+pub const ICON_TEMP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" fill-rule="evenodd" d="M8 1a2.4 2.4 0 0 0-2.4 2.4v4.97a3.75 3.75 0 1 0 4.8 0V3.4A2.4 2.4 0 0 0 8 1ZM7 3.4a1 1 0 1 1 2 0v5.72l.34.23a2.35 2.35 0 1 1-2.68 0L7 9.12V3.4Zm1 6.5a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7Z"/></svg>"##;
 
 pub const ICON_POWER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M9.35 1.15a.6.6 0 0 1 .53.68L9 6.5h3.4a.6.6 0 0 1 .48.96l-5.6 7.4a.6.6 0 0 1-1.07-.46L7.05 9.5H3.6a.6.6 0 0 1-.48-.96l5.6-7.4a.6.6 0 0 1 .63-.24Z"/></svg>"##;
 
-pub const ICON_RAM: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" fill-rule="evenodd" d="M2.5 3.5A1.5 1.5 0 0 0 1 5v5a1.5 1.5 0 0 0 1.5 1.5h.75V13a.75.75 0 0 0 1.5 0v-1.5h1.5V13a.75.75 0 0 0 1.5 0v-1.5h1.5V13a.75.75 0 0 0 1.5 0v-1.5h1.5V13a.75.75 0 0 0 1.5 0v-1.5h.75A1.5 1.5 0 0 0 15 10V5a1.5 1.5 0 0 0-1.5-1.5h-11ZM2.5 5h11v5h-11V5Zm1.75 1.25a.75.75 0 0 0-.75.75v1a.75.75 0 0 0 .75.75h1.5A.75.75 0 0 0 6.5 8V7a.75.75 0 0 0-.75-.75h-1.5Zm4 0a.75.75 0 0 0-.75.75v1a.75.75 0 0 0 .75.75h3.5a.75.75 0 0 0 .75-.75V7a.75.75 0 0 0-.75-.75h-3.5Z"/></svg>"##;
+pub const ICON_RAM: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19v-3M10 19v-3M14 19v-3M18 19v-3M8 11V9M12 11V9M16 11V9M2 15h20"/><path d="M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1.1a2 2 0 0 0 0 3.837V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5.1a2 2 0 0 0 0-3.837Z"/></svg>"##;
 
 pub const ICON_FAN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M8 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm-.6-5.3C5.3 1.5 4.2 3.4 5.2 5.2c.4.7 1.1 1 1.7 1.1.3-.3.7-.5 1.1-.5 1.8-.3 3-2 2.4-3.6C9.9 1.2 8.7.9 7.4 1.2Zm7.4 6.2c-.3-2.1-2.2-3.2-4-2.2-.7.4-1 1.1-1.1 1.7.3.3.5.7.5 1.1.3 1.8 2 3 3.6 2.4 1-.5 1.3-1.7 1-3Zm-6.2 7.4c2.1-.3 3.2-2.2 2.2-4-.4-.7-1.1-1-1.7-1.1-.3.3-.7.5-1.1.5-1.8.3-3 2-2.4 3.6.5 1 1.7 1.3 3 1Zm-7.4-6.2c.3 2.1 2.2 3.2 4 2.2.7-.4 1-1.1 1.1-1.7-.3-.3-.5-.7-.5-1.1-.3-1.8-2-3-3.6-2.4-1 .5-1.3 1.7-1 3Z"/></svg>"##;
 
-pub const ICON_DISK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" fill-rule="evenodd" d="M3 2.5A1.5 1.5 0 0 1 4.5 1h7A1.5 1.5 0 0 1 13 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13.5v-11Zm1.5 0v11h7v-11h-7ZM8 4.25a2.75 2.75 0 1 0 0 5.5 2.75 2.75 0 0 0 0-5.5ZM8 6a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-2 5.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"/></svg>"##;
+pub const ICON_DISK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.946 12.013H2.054"/><path d="M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><circle cx="6.5" cy="16" r="1" fill="#fff" stroke="none"/><circle cx="10.5" cy="16" r="1" fill="#fff" stroke="none"/></svg>"##;
 
 pub const ICON_NET: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#fff" d="M5.25 2.25a.75.75 0 0 1 1.06 0l2.75 2.75a.75.75 0 1 1-1.06 1.06L6.5 4.56v6.69a.75.75 0 0 1-1.5 0V4.56L3.5 6.06A.75.75 0 0 1 2.44 5l2.81-2.75Zm5.5 11.5a.75.75 0 0 1-1.06 0L6.94 11a.75.75 0 1 1 1.06-1.06l1.5 1.5V4.75a.75.75 0 0 1 1.5 0v6.69l1.5-1.5A.75.75 0 1 1 13.56 11l-2.81 2.75Z"/></svg>"##;
 
@@ -181,33 +184,21 @@ fn draw_series(
     }
 }
 
-/// GPU-rendered smooth area line chart for both the top-bar mini sparkline and popover telemetry cards.
+/// GPU-rendered smooth area line chart for popover telemetry cards.
 #[derive(Debug, Clone)]
 pub struct AreaChart {
     pub samples: Vec<f32>,
     pub max_val: f32,
     pub color: Color,
-    pub show_grid: bool,
     pub stroke_width: f32,
 }
 
 impl AreaChart {
-    pub fn mini(samples: Vec<f32>, max_val: f32, color: Color) -> Self {
-        Self {
-            samples,
-            max_val,
-            color,
-            show_grid: false,
-            stroke_width: 1.5,
-        }
-    }
-
     pub fn card(samples: Vec<f32>, max_val: f32, color: Color) -> Self {
         Self {
             samples,
             max_val,
             color,
-            show_grid: true,
             stroke_width: 1.75,
         }
     }
@@ -231,29 +222,15 @@ impl<M> canvas::Program<M, Theme, Renderer> for AreaChart {
             return vec![frame.into_geometry()];
         }
 
-        if self.show_grid {
-            let bg = canvas::Path::rounded_rectangle(Point::ORIGIN, Size::new(w, h), 6.0.into());
-            frame.fill(&bg, Color::from_rgba(1.0, 1.0, 1.0, 0.035));
+        let bg = canvas::Path::rounded_rectangle(Point::ORIGIN, Size::new(w, h), 6.0.into());
+        frame.fill(&bg, Color::from_rgba(1.0, 1.0, 1.0, 0.035));
 
-            let guide = Color::from_rgba(1.0, 1.0, 1.0, 0.065);
-            for frac in [0.25_f32, 0.5, 0.75] {
-                let y = h * frac;
-                let line = canvas::Path::line(Point::new(4.0, y), Point::new(w - 4.0, y));
-                frame.stroke(&line, canvas::Stroke::default().with_color(guide).with_width(1.0));
-            }
-        } else {
-            let base = canvas::Path::line(Point::new(0.0, h - 1.0), Point::new(w, h - 1.0));
-            frame.stroke(
-                &base,
-                canvas::Stroke::default()
-                    .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.10))
-                    .with_width(1.0),
-            );
+        let guide = Color::from_rgba(1.0, 1.0, 1.0, 0.065);
+        for frac in [0.25_f32, 0.5, 0.75] {
+            let y = h * frac;
+            let line = canvas::Path::line(Point::new(4.0, y), Point::new(w - 4.0, y));
+            frame.stroke(&line, canvas::Stroke::default().with_color(guide).with_width(1.0));
         }
-
-        let pad_x = if self.show_grid { 4.0 } else { 1.0 };
-        let pad_y = if self.show_grid { 4.0 } else { 2.0 };
-        let fill_alpha = if self.show_grid { 0.22 } else { 0.26 };
 
         draw_series(
             &mut frame,
@@ -262,11 +239,11 @@ impl<M> canvas::Program<M, Theme, Renderer> for AreaChart {
             self.color,
             w,
             h,
-            pad_x,
-            pad_y,
+            4.0,
+            4.0,
             self.stroke_width,
-            fill_alpha,
-            self.show_grid,
+            0.22,
+            true,
         );
 
         vec![frame.into_geometry()]
@@ -437,6 +414,409 @@ impl<M> canvas::Program<M, Theme, Renderer> for SegmentedBar {
 
         vec![frame.into_geometry()]
     }
+}
+
+/// Battery-matched 14px framed micro-chart for top-bar telemetry history.
+/// Uses the same outer capsule geometry, stroke weight, corner radius, and inner halo inset
+/// as `MacBatteryBadge` so top-bar telemetry reads as one cohesive native icon family.
+#[derive(Debug, Clone)]
+pub struct FramedMiniChart {
+    pub samples: Vec<f32>,
+    pub max_val: f32,
+    pub color: Color,
+    pub border_color: Color,
+    pub fg_on: Color,
+    pub is_dark: bool,
+}
+
+impl<M> canvas::Program<M, Theme, Renderer> for FramedMiniChart {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry<Renderer>> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let w = bounds.width;
+        let h = bounds.height;
+        if w < 10.0 || h < 8.0 {
+            return vec![frame.into_geometry()];
+        }
+
+        let stroke_w = (h * 0.092).clamp(1.15, 1.65);
+        let half_s = stroke_w * 0.5;
+        let rect_x = half_s;
+        let rect_y = half_s;
+        let rect_w = (w - stroke_w).max(6.0);
+        let rect_h = (h - stroke_w).max(6.0);
+        let radius = (rect_h * 0.30).clamp(3.2, 6.0);
+
+        let body_path = canvas::Path::rounded_rectangle(
+            Point::new(rect_x, rect_y),
+            Size::new(rect_w, rect_h),
+            radius.into(),
+        );
+
+        // Subtle translucent glass backdrop matching COSMIC panel depth
+        frame.fill(
+            &body_path,
+            Color {
+                a: if self.is_dark { 0.075 } else { 0.06 },
+                ..self.fg_on
+            },
+        );
+
+        // Inner waveform strictly inside halo inset (identical visual grammar to MacBatteryBadge)
+        let inset_x = stroke_w * 1.45;
+        let inset_y = stroke_w * 1.35;
+        let in_x = rect_x + inset_x;
+        let in_y = rect_y + inset_y;
+        let in_w = (rect_w - inset_x * 2.0).max(2.0);
+        let in_h = (rect_h - inset_y * 2.0).max(2.0);
+
+        if !self.samples.is_empty() {
+            let scale = self.max_val.max(1.0);
+            let n = self.samples.len();
+            let bottom_y = in_y + in_h;
+            // Gentle baseline floor so idle 1-4% CPU stays visibly alive inside the capsule
+            let min_lift = (in_h * 0.14).clamp(1.1, 2.0);
+            let usable_h = (in_h - min_lift).max(1.0);
+
+            let points: Vec<Point> = if n == 1 {
+                let norm = (self.samples[0] / scale).clamp(0.0, 1.0);
+                let y = bottom_y - min_lift - norm * usable_h;
+                vec![Point::new(in_x, y), Point::new(in_x + in_w, y)]
+            } else {
+                self.samples
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| {
+                        let x = in_x + (i as f32 / (n - 1) as f32) * in_w;
+                        let norm = (v / scale).clamp(0.0, 1.0);
+                        let y = bottom_y - min_lift - norm * usable_h;
+                        Point::new(x, y)
+                    })
+                    .collect()
+            };
+
+            let mut area = canvas::path::Builder::new();
+            area.move_to(Point::new(points[0].x, bottom_y));
+            for pt in &points {
+                area.line_to(*pt);
+            }
+            area.line_to(Point::new(points[points.len() - 1].x, bottom_y));
+            area.close();
+            frame.fill(&area.build(), Color { a: 0.38, ..self.color });
+
+            let mut line = canvas::path::Builder::new();
+            line.move_to(points[0]);
+            for pt in &points[1..] {
+                line.line_to(*pt);
+            }
+            frame.stroke(
+                &line.build(),
+                canvas::Stroke::default()
+                    .with_color(self.color)
+                    .with_width(1.4)
+                    .with_line_cap(canvas::LineCap::Round)
+                    .with_line_join(canvas::LineJoin::Round),
+            );
+
+            if let Some(&last) = points.last() {
+                frame.fill(&canvas::Path::circle(last, 1.35), self.color);
+            }
+        }
+
+        // Crisp outer capsule border drawn last for razor-sharp Retina edges
+        frame.stroke(
+            &body_path,
+            canvas::Stroke::default()
+                .with_color(self.border_color)
+                .with_width(stroke_w),
+        );
+
+        vec![frame.into_geometry()]
+    }
+}
+
+/// Battery-matched 14px framed vertical level gauge (for top-bar Memory utilization).
+/// Shares identical height, stroke thickness, halo inset, and corner softness with
+/// `FramedMiniChart` and `MacBatteryBadge`.
+#[derive(Debug, Clone, Copy)]
+pub struct FramedLevelGauge {
+    pub fraction: f32,
+    pub color: Color,
+    pub border_color: Color,
+    pub fg_on: Color,
+    pub is_dark: bool,
+}
+
+impl<M> canvas::Program<M, Theme, Renderer> for FramedLevelGauge {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry<Renderer>> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let w = bounds.width;
+        let h = bounds.height;
+        if w < 6.0 || h < 8.0 {
+            return vec![frame.into_geometry()];
+        }
+
+        let stroke_w = (h * 0.092).clamp(1.15, 1.65);
+        let half_s = stroke_w * 0.5;
+        let rect_x = half_s;
+        let rect_y = half_s;
+        let rect_w = (w - stroke_w).max(4.0);
+        let rect_h = (h - stroke_w).max(6.0);
+        let radius = (rect_w * 0.36).clamp(2.4, 4.5);
+
+        let body_path = canvas::Path::rounded_rectangle(
+            Point::new(rect_x, rect_y),
+            Size::new(rect_w, rect_h),
+            radius.into(),
+        );
+
+        frame.fill(
+            &body_path,
+            Color {
+                a: if self.is_dark { 0.075 } else { 0.06 },
+                ..self.fg_on
+            },
+        );
+
+        let frac = self.fraction.clamp(0.0, 1.0);
+        if frac > 0.01 {
+            let halo = stroke_w * 1.15;
+            let in_x = rect_x + halo;
+            let in_y = rect_y + halo;
+            let in_w = (rect_w - halo * 2.0).max(2.0);
+            let in_h = (rect_h - halo * 2.0).max(2.0);
+            let inner_r = (radius - halo * 0.85).max(1.0);
+
+            let fill_h = (in_h * frac).clamp(inner_r.max(1.8), in_h);
+            let fill_y = in_y + (in_h - fill_h);
+            let top_r = if frac >= 0.92 {
+                inner_r
+            } else {
+                (inner_r * 0.35).max(0.75)
+            };
+            let fill_path = canvas::Path::rounded_rectangle(
+                Point::new(in_x, fill_y),
+                Size::new(in_w, fill_h),
+                cosmic::iced::border::Radius {
+                    top_left: top_r,
+                    top_right: top_r,
+                    bottom_right: inner_r,
+                    bottom_left: inner_r,
+                },
+            );
+            frame.fill(&fill_path, self.color);
+        }
+
+        frame.stroke(
+            &body_path,
+            canvas::Stroke::default()
+                .with_color(self.border_color)
+                .with_width(stroke_w),
+        );
+
+        vec![frame.into_geometry()]
+    }
+}
+
+/// Compact 2-line stacked throughput badge (macOS Stats / iStat Menus style) for Network ↓/↑
+/// and optional Disk R/W with crisp vector directional glyphs and right-aligned native font.
+#[derive(Debug, Clone)]
+pub struct StackedRateBadge {
+    pub top_value: String,
+    pub bottom_value: String,
+    pub top_accent: Color,
+    pub bottom_accent: Color,
+    pub fg_on: Color,
+    pub is_network: bool,
+}
+
+impl<M> canvas::Program<M, Theme, Renderer> for StackedRateBadge {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry<Renderer>> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let w = bounds.width;
+        let h = bounds.height;
+        if w < 18.0 || h < 12.0 {
+            return vec![frame.into_geometry()];
+        }
+
+        let y_top = h * 0.245;
+        let y_bot = h * 0.755;
+        let font_px = (h * 0.48).clamp(9.4, 13.5);
+        let mut num_font: Font = cosmic::font::default();
+        num_font.weight = Weight::Medium;
+        let text_col = Color {
+            a: 0.95,
+            ..self.fg_on
+        };
+
+        let text_x = if self.is_network {
+            let tri_w = (h * 0.26).clamp(5.0, 7.0);
+            let tri_h = (h * 0.20).clamp(3.8, 5.2);
+            let cx = tri_w * 0.5 + 0.5;
+
+            // Downward solid triangle (download)
+            let mut down = canvas::path::Builder::new();
+            down.move_to(Point::new(cx - tri_w * 0.5, y_top - tri_h * 0.45));
+            down.line_to(Point::new(cx + tri_w * 0.5, y_top - tri_h * 0.45));
+            down.line_to(Point::new(cx, y_top + tri_h * 0.55));
+            down.close();
+            frame.fill(&down.build(), self.top_accent);
+
+            // Upward solid triangle (upload)
+            let mut up = canvas::path::Builder::new();
+            up.move_to(Point::new(cx - tri_w * 0.5, y_bot + tri_h * 0.45));
+            up.line_to(Point::new(cx + tri_w * 0.5, y_bot + tri_h * 0.45));
+            up.line_to(Point::new(cx, y_bot - tri_h * 0.55));
+            up.close();
+            frame.fill(&up.build(), self.bottom_accent);
+
+            tri_w + 4.5
+        } else {
+            let mut tag_font: Font = cosmic::font::default();
+            tag_font.weight = Weight::Semibold;
+            let tag_px = (font_px * 0.90).max(8.5);
+            frame.fill_text(canvas::Text {
+                content: "R".into(),
+                position: Point::new(0.5, y_top),
+                color: self.top_accent,
+                size: Pixels(tag_px),
+                font: tag_font,
+                align_x: cosmic::iced::widget::text::Alignment::Left,
+                align_y: alignment::Vertical::Center,
+                ..Default::default()
+            });
+            frame.fill_text(canvas::Text {
+                content: "W".into(),
+                position: Point::new(0.5, y_bot),
+                color: self.bottom_accent,
+                size: Pixels(tag_px),
+                font: tag_font,
+                align_x: cosmic::iced::widget::text::Alignment::Left,
+                align_y: alignment::Vertical::Center,
+                ..Default::default()
+            });
+
+            tag_px + 3.0
+        };
+
+        // Left-aligned directly beside the directional arrows so short rates ("0B", "21K")
+        // never leave an empty gap between the glyph and the value.
+        frame.fill_text(canvas::Text {
+            content: self.top_value.clone(),
+            position: Point::new(text_x, y_top),
+            color: text_col,
+            size: Pixels(font_px),
+            font: num_font,
+            align_x: cosmic::iced::widget::text::Alignment::Left,
+            align_y: alignment::Vertical::Center,
+            ..Default::default()
+        });
+        frame.fill_text(canvas::Text {
+            content: self.bottom_value.clone(),
+            position: Point::new(text_x, y_bot),
+            color: text_col,
+            size: Pixels(font_px),
+            font: num_font,
+            align_x: cosmic::iced::widget::text::Alignment::Left,
+            align_y: alignment::Vertical::Center,
+            ..Default::default()
+        });
+
+        vec![frame.into_geometry()]
+    }
+}
+
+pub fn framed_mini_chart<'a, M: 'a>(
+    samples: Vec<f32>,
+    max_val: f32,
+    color: Color,
+    border_color: Color,
+    fg_on: Color,
+    is_dark: bool,
+    width: f32,
+    height: f32,
+) -> Element<'a, M> {
+    canvas::Canvas::new(FramedMiniChart {
+        samples,
+        max_val,
+        color,
+        border_color,
+        fg_on,
+        is_dark,
+    })
+    .width(Length::Fixed(width))
+    .height(Length::Fixed(height))
+    .into()
+}
+
+pub fn framed_level_gauge<'a, M: 'a>(
+    fraction: f32,
+    color: Color,
+    border_color: Color,
+    fg_on: Color,
+    is_dark: bool,
+    width: f32,
+    height: f32,
+) -> Element<'a, M> {
+    canvas::Canvas::new(FramedLevelGauge {
+        fraction,
+        color,
+        border_color,
+        fg_on,
+        is_dark,
+    })
+    .width(Length::Fixed(width))
+    .height(Length::Fixed(height))
+    .into()
+}
+
+pub fn stacked_rate_badge<'a, M: 'a>(
+    top_value: String,
+    bottom_value: String,
+    top_accent: Color,
+    bottom_accent: Color,
+    fg_on: Color,
+    is_network: bool,
+    width: f32,
+    height: f32,
+) -> Element<'a, M> {
+    canvas::Canvas::new(StackedRateBadge {
+        top_value,
+        bottom_value,
+        top_accent,
+        bottom_accent,
+        fg_on,
+        is_network,
+    })
+    .width(Length::Fixed(width))
+    .height(Length::Fixed(height))
+    .into()
 }
 
 pub fn area_chart<'a, M: 'a>(chart: AreaChart, width: Length, height: f32) -> Element<'a, M> {

@@ -1,6 +1,6 @@
 diff --git a/src/config/mod.rs b/src/config/mod.rs
 --- a/src/config/mod.rs	2026-12-31 18:55:37.421628405 +0530
-+++ b/src/config/mod.rs	2026-12-31 19:04:28.587581654 +0530
++++ b/src/config/mod.rs	2027-01-01 14:05:24.050509799 +0530
 @@ -2,7 +2,10 @@
  
  use crate::{
@@ -8,7 +8,7 @@ diff --git a/src/config/mod.rs b/src/config/mod.rs
 -    shell::Shell,
 +    shell::{
 +        Shell,
-+        layout::tiling::{ScrollingConfig, TilingMode},
++        layout::tiling::{ScrollingConfig, ScrollingWidthStore, TilingMode},
 +    },
      state::{BackendData, State},
      utils::prelude::OutputExt,
@@ -26,7 +26,15 @@ diff --git a/src/config/mod.rs b/src/config/mod.rs
  }
  
  #[derive(Debug)]
-@@ -386,6 +395,14 @@
+@@ -125,6 +134,7 @@
+     outputs: (Option<PathBuf>, OutputsConfig),
+     numlock: (Option<PathBuf>, NumlockStateConfig),
+     accessibility_filter: (Option<PathBuf>, ScreenFilter),
++    scrolling_widths: ScrollingWidthStore,
+ }
+ 
+ #[derive(Default, Debug, Deserialize, Serialize)]
+@@ -386,6 +396,14 @@
              .get::<u32>("color_temperature")
              .unwrap_or(6500)
              .clamp(1500, 6500);
@@ -41,7 +49,7 @@ diff --git a/src/config/mod.rs b/src/config/mod.rs
  
          let _ = loop_handle.insert_idle(|state| {
              let filter_conf = state.common.config.dynamic_conf.screen_filter();
-@@ -411,6 +428,9 @@
+@@ -411,6 +429,9 @@
              tiling_exceptions,
              workspace_assignments,
              color_temperature,
@@ -51,7 +59,35 @@ diff --git a/src/config/mod.rs b/src/config/mod.rs
          }
      }
  
-@@ -1117,6 +1137,49 @@
+@@ -424,11 +445,16 @@
+             .place_state_file("cosmic-comp/a11y_screen_filter.ron")
+             .ok();
+         let filter = Self::load_filter_state(&filter_path);
++        let scrolling_widths_path = xdg
++            .place_state_file("cosmic-comp/scrolling_widths.ron")
++            .ok();
++        let scrolling_widths = ScrollingWidthStore::load(scrolling_widths_path);
+ 
+         DynamicConfig {
+             outputs: (output_path, outputs),
+             numlock: (numlock_path, numlock),
+             accessibility_filter: (filter_path, filter),
++            scrolling_widths,
+         }
+     }
+ 
+@@ -816,6 +842,10 @@
+             &mut self.accessibility_filter.1,
+         )
+     }
++
++    pub fn scrolling_widths(&self) -> &ScrollingWidthStore {
++        &self.scrolling_widths
++    }
+ }
+ 
+ pub fn xkb_config_to_wl(config: &XkbConfig) -> WlXkbConfig<'_> {
+@@ -1117,6 +1147,49 @@
                      }
                  }
              }
@@ -389,8 +425,8 @@ diff --git a/src/shell/focus/mod.rs b/src/shell/focus/mod.rs
      fn update_active(&mut self) {
 diff --git a/src/shell/layout/tiling/grabs/resize.rs b/src/shell/layout/tiling/grabs/resize.rs
 --- a/src/shell/layout/tiling/grabs/resize.rs	2026-12-31 18:55:37.391285676 +0530
-+++ b/src/shell/layout/tiling/grabs/resize.rs	2027-01-01 03:45:36.029697538 +0530
-@@ -344,6 +344,40 @@
++++ b/src/shell/layout/tiling/grabs/resize.rs	2027-01-01 14:05:24.146499371 +0530
+@@ -344,6 +344,55 @@
              let tiling_layer = &mut workspace.tiling_layer;
              let gaps = tiling_layer.gaps();
  
@@ -425,6 +461,21 @@ diff --git a/src/shell/layout/tiling/grabs/resize.rs b/src/shell/layout/tiling/g
 +                        tiling_layer.queue.push_tree(tree, None, blocker);
 +                    }
 +                }
++                let to_record = if force && self.orientation == Orientation::Vertical {
++                    tiling_layer
++                        .scrolling
++                        .column_width_for_node(&self.node)
++                        .and_then(|saved| {
++                            tiling_layer
++                                .element_for_node(&self.node)
++                                .map(|m| (m.active_window().app_id(), saved))
++                        })
++                } else {
++                    None
++                };
++                if let Some((app_id, saved)) = to_record {
++                    shell.scrolling_widths.record(&app_id, saved);
++                }
 +                return false;
 +            }
 +
@@ -433,7 +484,7 @@ diff --git a/src/shell/layout/tiling/grabs/resize.rs b/src/shell/layout/tiling/g
                  Some(old_tree) => {
 diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
 --- a/src/shell/layout/tiling/mod.rs	2026-12-31 18:55:37.402993289 +0530
-+++ b/src/shell/layout/tiling/mod.rs	2027-01-01 03:47:15.080568241 +0530
++++ b/src/shell/layout/tiling/mod.rs	2027-01-01 14:04:32.210040299 +0530
 @@ -76,8 +76,10 @@
  
  mod blocker;
@@ -484,7 +535,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          TilingLayout {
              queue: TreeQueue {
                  trees: {
-@@ -369,6 +389,433 @@
+@@ -369,6 +389,441 @@
              last_overview_hover: None,
              theme,
              appearance,
@@ -786,6 +837,14 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
 +        self.scrolling.is_column_maximized(&node_id)
 +    }
 +
++    pub fn column_width_for(&self, mapped: &CosmicMapped) -> Option<SavedColumnWidth> {
++        if !self.scrolling.is_scrolling() {
++            return None;
++        }
++        let node_id = mapped.tiling_node_id.lock().unwrap().clone()?;
++        self.scrolling.column_width_for_node(&node_id)
++    }
++
 +    pub fn center_focused_column(&mut self) -> bool {
 +        if !self.scrolling.is_scrolling() {
 +            return false;
@@ -918,7 +977,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          }
      }
  
-@@ -388,9 +835,12 @@
+@@ -388,9 +843,12 @@
              }
          }
  
@@ -932,7 +991,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
      }
  
      pub fn map<'a>(
-@@ -399,9 +849,19 @@
+@@ -399,9 +857,19 @@
          focus_stack: Option<impl Iterator<Item = &'a FocusTarget> + 'a>,
          direction: Option<Direction>,
      ) {
@@ -953,7 +1012,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
      }
  
      pub fn map_internal<'a>(
-@@ -411,6 +871,17 @@
+@@ -411,6 +879,17 @@
          direction: Option<Direction>,
          minimize_rect: Option<Rectangle<i32, Local>>,
      ) {
@@ -971,7 +1030,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          let gaps = self.gaps();
  
          let mut tree = self.queue.trees.back().unwrap().0.copy_clone();
-@@ -423,15 +894,27 @@
+@@ -423,15 +902,27 @@
              ANIMATION_DURATION
          };
  
@@ -1002,7 +1061,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          self.queue.push_tree(tree, duration, blocker);
      }
  
-@@ -447,14 +930,17 @@
+@@ -447,14 +938,17 @@
          window.output_enter(&self.output, window.bbox());
          window.set_bounds(self.output.geometry().size.as_logical());
  
@@ -1020,7 +1079,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              if let Some(node) = parent.as_ref().and_then(|parent| tree.get_mut(parent).ok())
                  && let Data::Group {
                      orientation: current_orientation,
-@@ -497,9 +983,17 @@
+@@ -497,9 +991,17 @@
                      .insert(new_node, InsertBehavior::UnderNode(&parent_id))
                      .unwrap();
                  tree.make_nth_sibling(&new_id, idx).unwrap();
@@ -1040,7 +1099,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                  self.queue
                      .push_tree(tree, MINIMIZE_ANIMATION_DURATION, blocker);
                  return;
-@@ -535,17 +1029,25 @@
+@@ -535,17 +1037,25 @@
                      *default_sizes = sizes;
                  }
  
@@ -1070,7 +1129,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
      }
  
      fn map_to_tree(
-@@ -640,7 +1142,8 @@
+@@ -640,7 +1150,8 @@
              old.output_leave(&self.output);
              new.output_enter(&self.output, new.bbox());
  
@@ -1080,7 +1139,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
          }
      }
-@@ -817,12 +1320,17 @@
+@@ -817,12 +1328,17 @@
                  let other_gaps = other.gaps();
  
                  TilingLayout::unmap_internal(&mut this_tree, &desc.node);
@@ -1100,7 +1159,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                  other
                      .queue
                      .push_tree(other_tree, ANIMATION_DURATION, blocker);
-@@ -1258,19 +1766,22 @@
+@@ -1258,19 +1774,22 @@
          }
  
          let this_gaps = this.gaps();
@@ -1130,7 +1189,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          }
  
          match (&this_desc.stack_window, &other_desc.stack_window) {
-@@ -1316,15 +1827,16 @@
+@@ -1316,15 +1835,16 @@
              .unwrap()
              .clone()
              .ok_or(NodeIdError::NodeIdNoLongerValid)?;
@@ -1154,7 +1213,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                  if let Data::Group {
                      orientation, sizes, ..
                  } = parent.data()
-@@ -1337,6 +1849,7 @@
+@@ -1337,6 +1857,7 @@
                              orientation: *orientation,
                              idx,
                              sizes: sizes.clone(),
@@ -1162,7 +1221,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                          })
                      } else {
                          Some(RestoreTilingState {
-@@ -1345,11 +1858,22 @@
+@@ -1345,11 +1866,22 @@
                              orientation: *orientation,
                              idx,
                              sizes: sizes.clone(),
@@ -1185,7 +1244,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              })
          };
  
-@@ -1431,13 +1955,17 @@
+@@ -1431,13 +1963,17 @@
              let mut tree = self.queue.trees.back().unwrap().0.copy_clone();
  
              TilingLayout::unmap_internal(&mut tree, &node_id);
@@ -1204,7 +1263,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              self.queue.push_tree(tree, duration, blocker);
  
              return true;
-@@ -1499,7 +2027,8 @@
+@@ -1499,7 +2035,8 @@
              let node = self.queue.trees.back().unwrap().0.get(id).ok()?;
              let data = node.data();
              assert!(data.is_mapped(Some(elem)));
@@ -1214,7 +1273,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              Some(geo)
          } else {
              None
-@@ -1551,9 +2080,13 @@
+@@ -1551,9 +2088,13 @@
                          },
                      )
                      .unwrap();
@@ -1230,7 +1289,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                      self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
                      return MoveResult::ShiftFocus(mapped.into());
                  }
-@@ -1561,6 +2094,34 @@
+@@ -1561,6 +2102,34 @@
              }
          }
  
@@ -1265,7 +1324,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          let mut child_id = node_id.clone();
          // Without a parent to start with, just return
          let Some(og_parent) = tree.get(&node_id).unwrap().parent().cloned() else {
-@@ -1855,6 +2416,29 @@
+@@ -1855,6 +2424,29 @@
  
          let (last_node_id, data) = focused;
  
@@ -1295,7 +1354,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          if direction == FocusDirection::In {
              if swap_desc
                  .as_ref()
-@@ -2115,7 +2699,8 @@
+@@ -2115,7 +2707,8 @@
  
              *orientation = new_orientation;
  
@@ -1305,7 +1364,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
          }
      }
-@@ -2192,12 +2777,16 @@
+@@ -2192,12 +2785,16 @@
                      &mut tree,
                      window.clone(),
                      &self.output,
@@ -1323,7 +1382,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                  if focused {
                      new_elements.insert(0, window);
                  } else {
-@@ -2235,7 +2824,8 @@
+@@ -2235,7 +2832,8 @@
              }
          };
  
@@ -1333,7 +1392,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
  
          Some(result)
-@@ -2312,7 +2902,8 @@
+@@ -2312,7 +2910,8 @@
                          minimize_rect: None,
                      };
  
@@ -1343,7 +1402,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                      self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
  
                      return Some(KeyboardFocusTarget::Element(mapped));
-@@ -2327,7 +2918,8 @@
+@@ -2327,7 +2926,8 @@
          let gaps = self.gaps();
  
          let mut tree = self.queue.trees.back().unwrap().0.copy_clone();
@@ -1353,7 +1412,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
      }
  
-@@ -2369,10 +2961,13 @@
+@@ -2369,10 +2969,13 @@
      }
  
      pub fn animations_going(&self) -> bool {
@@ -1368,7 +1427,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          let mut clients = HashMap::new();
          let mut ready_trees = 0;
          for (_, _, blocker) in self.queue.trees.iter().skip(1) {
-@@ -2491,6 +3086,20 @@
+@@ -2491,6 +3094,20 @@
          mut node_id: NodeId,
          edge: ResizeEdge,
      ) -> Option<(NodeId, usize, Orientation)> {
@@ -1389,7 +1448,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          let tree = self.tree();
  
          while let Some(group_id) = tree.get(&node_id).unwrap().parent().cloned() {
-@@ -2551,6 +3160,31 @@
+@@ -2551,6 +3168,31 @@
              return false;
          };
  
@@ -1421,7 +1480,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          while let Some(group_id) = tree.get(&node_id).unwrap().parent().cloned() {
              let orientation = tree.get(&group_id).unwrap().data().orientation();
              if !((orientation == Orientation::Vertical
-@@ -2668,8 +3302,9 @@
+@@ -2668,8 +3310,9 @@
  
              // If anything was changed, push updated tree
              if let Some(mut new_tree) = new_tree {
@@ -1433,7 +1492,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                  self.queue.push_tree(new_tree, ANIMATION_DURATION, blocker);
              }
          }
-@@ -2828,7 +3463,8 @@
+@@ -2828,7 +3471,8 @@
              }
          }
  
@@ -1443,7 +1502,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
  
          let location = self.element_geometry(&mapped).unwrap().loc;
-@@ -3184,9 +3820,18 @@
+@@ -3184,9 +3828,18 @@
          seat: &Seat<State>,
      ) -> Option<KeyboardFocusTarget> {
          let location = location_f64.to_i32_floor();
@@ -1462,7 +1521,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              if !geo.contains(location) {
                  continue;
              }
-@@ -3253,7 +3898,16 @@
+@@ -3253,7 +3906,16 @@
          let location = location_f64.to_i32_floor();
  
          if matches!(overview, OverviewMode::None) {
@@ -1479,7 +1538,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                  // Tiled windows are rendered cropped to their tile (`geo`), so input must be bound to the tile as well
                  if !geo.contains(location) {
                      continue;
-@@ -3277,6 +3931,10 @@
+@@ -3277,6 +3939,10 @@
                  }
              }
  
@@ -1490,7 +1549,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              let (_, inner) = self.gaps();
              let mut result = None;
              let mut fork = None;
-@@ -3413,7 +4071,8 @@
+@@ -3413,7 +4079,8 @@
                      InsertBehavior::AsRoot,
                  )
                  .unwrap();
@@ -1500,7 +1559,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                  self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
              }
              return;
-@@ -3782,17 +4441,19 @@
+@@ -3782,17 +4449,19 @@
              _ => false,
          };
  
@@ -1524,7 +1583,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          let iter = tree.root_node_id().map(|root| {
              tree.traverse_pre_order(root)
                  .unwrap()
-@@ -3801,12 +4462,16 @@
+@@ -3801,12 +4470,16 @@
                      Data::Mapped { mapped, .. } => mapped.is_activated(false),
                      _ => unreachable!(),
                  })
@@ -1543,7 +1602,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                      _ => unreachable!(),
                  })
                  .chain(
-@@ -3817,12 +4482,16 @@
+@@ -3817,12 +4490,16 @@
                              Data::Mapped { mapped, .. } => !mapped.is_activated(false),
                              _ => unreachable!(),
                          })
@@ -1562,7 +1621,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                              _ => unreachable!(),
                          }),
                  )
-@@ -3872,7 +4541,8 @@
+@@ -3872,7 +4549,8 @@
          };
          TilingLayout::merge_trees(src, &mut dst, orientation);
  
@@ -1572,7 +1631,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          self.queue.push_tree(dst, ANIMATION_DURATION, blocker);
      }
  
-@@ -3936,6 +4606,13 @@
+@@ -3936,6 +4614,13 @@
          CosmicStackRenderElement<R>: RenderElement<R>,
      {
          let output_scale = self.output.current_scale().fractional_scale();
@@ -1586,7 +1645,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
  
          let (target_tree, duration, _) = if self.queue.animation_start.is_some() {
              self.queue
-@@ -4013,6 +4690,8 @@
+@@ -4013,6 +4698,8 @@
                  percentage,
                  indicator_thickness,
                  swap_desc.is_some(),
@@ -1595,7 +1654,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                  theme,
                  scanout_node,
                  push,
-@@ -4073,6 +4752,8 @@
+@@ -4073,6 +4760,8 @@
              swap_desc.clone(),
              &self.swapping_stack_surface_id,
              &self.backdrop_id,
@@ -1604,7 +1663,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              theme,
              scanout_node,
              push,
-@@ -4102,6 +4783,13 @@
+@@ -4102,6 +4791,13 @@
          CosmicStackRenderElement<R>: RenderElement<R>,
      {
          let output_scale = self.output.current_scale().fractional_scale();
@@ -1618,7 +1677,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
  
          let (target_tree, duration, _) = if self.queue.animation_start.is_some() {
              self.queue
-@@ -4169,6 +4857,8 @@
+@@ -4169,6 +4865,8 @@
                  output_scale,
                  percentage,
                  swap_desc.is_some(),
@@ -1627,7 +1686,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                  scanout_node,
                  push,
              );
-@@ -4210,6 +4900,8 @@
+@@ -4210,6 +4908,8 @@
              percentage,
              overview,
              swap_desc.clone(),
@@ -1636,7 +1695,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              scanout_node,
              push,
          );
-@@ -4887,6 +5579,8 @@
+@@ -4887,6 +5587,8 @@
      output_scale: f64,
      percentage: f32,
      is_swap_mode: bool,
@@ -1645,7 +1704,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
      scanout_node: Option<DrmNode>,
      push: &mut dyn FnMut(CosmicMappedRenderElement<R>),
  ) where
-@@ -4903,6 +5597,8 @@
+@@ -4903,6 +5605,8 @@
          output_scale,
          percentage,
          is_swap_mode,
@@ -1654,7 +1713,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          |mapped, elem_geometry, geo, alpha, _| {
              mapped.push_popup_render_elements(
                  renderer,
-@@ -4925,6 +5621,8 @@
+@@ -4925,6 +5629,8 @@
      percentage: f32,
      indicator_thickness: u8,
      is_swap_mode: bool,
@@ -1663,7 +1722,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
      theme: &cosmic::theme::CosmicTheme,
      scanout_node: Option<DrmNode>,
      push: &mut dyn FnMut(CosmicMappedRenderElement<R>),
-@@ -4973,6 +5671,8 @@
+@@ -4973,6 +5679,8 @@
          output_scale,
          percentage,
          is_swap_mode,
@@ -1672,7 +1731,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          |mapped, elem_geometry, geo, alpha, is_minimizing| {
              let radius = mapped.corner_radius(geo.size.as_logical(), indicator_thickness);
              if is_minimizing && indicator_thickness > 0 {
-@@ -5036,6 +5736,8 @@
+@@ -5036,6 +5744,8 @@
      output_scale: f64,
      percentage: f32,
      is_swap_mode: bool,
@@ -1681,7 +1740,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
      mut processor: impl FnMut(&CosmicMapped, Rectangle<i32, Physical>, Rectangle<i32, Local>, f32, bool),
  ) {
      if let Some(root) = reference_tree.root_node_id() {
-@@ -5088,7 +5790,7 @@
+@@ -5088,7 +5798,7 @@
                  let (scale, offset) = scaled_geo
                      .map(|adapted_geo| scale_to_center(original_geo, &adapted_geo))
                      .unwrap_or_else(|| (1.0, (0, 0).into()));
@@ -1690,7 +1749,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                      .map(|adapted_geo| {
                          Rectangle::new(
                              adapted_geo.loc + offset,
-@@ -5096,6 +5798,12 @@
+@@ -5096,6 +5806,12 @@
                          )
                      })
                      .unwrap_or(*original_geo);
@@ -1703,7 +1762,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
  
                  let alpha = if minimize_geo.is_some() {
                      1.0 - ((percentage - 0.5).max(0.0) * 2.0)
-@@ -5121,6 +5829,8 @@
+@@ -5121,6 +5837,8 @@
      percentage: f32,
      overview: (OverviewMode, Option<(SwapIndicator, Option<&Tree<Data>>)>),
      swap_desc: Option<NodeDesc>,
@@ -1712,7 +1771,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
      scanout_node: Option<DrmNode>,
      push: &mut dyn FnMut(CosmicMappedRenderElement<R>),
  ) where
-@@ -5146,6 +5856,8 @@
+@@ -5146,6 +5864,8 @@
          percentage,
          swap_tree,
          swap_desc.as_ref(),
@@ -1721,7 +1780,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          |_node_id, data, geo, _original_geo, alpha, _| {
              if let Data::Mapped { mapped, .. } = data {
                  let elem_geometry = mapped.geometry().to_physical_precise_round(output_scale);
-@@ -5183,6 +5895,8 @@
+@@ -5183,6 +5903,8 @@
      swap_desc: Option<NodeDesc>,
      swapping_stack_surface_id: &Id,
      backdrop_id: &Id,
@@ -1730,7 +1789,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
      theme: &cosmic::theme::CosmicTheme,
      scanout_node: Option<DrmNode>,
      push: &mut dyn FnMut(CosmicMappedRenderElement<R>),
-@@ -5348,6 +6062,8 @@
+@@ -5348,6 +6070,8 @@
          percentage,
          swap_tree,
          swap_desc.as_ref(),
@@ -1739,7 +1798,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
          |node_id, data, geo, original_geo, alpha, animating| {
              if swap_desc.as_ref().map(|desc| &desc.node) == Some(&node_id)
                  || focused.as_ref() == Some(&node_id)
-@@ -5658,6 +6374,8 @@
+@@ -5658,6 +6382,8 @@
      percentage: f32,
      swap_tree: Option<&Tree<Data>>,
      swap_desc: Option<&NodeDesc>,
@@ -1748,7 +1807,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
      mut processor: impl FnMut(NodeId, &Data, Rectangle<i32, Local>, &Rectangle<i32, Local>, f32, bool),
  ) {
      let old_geometries = old_geometries.unwrap_or_default();
-@@ -5754,7 +6472,7 @@
+@@ -5754,7 +6480,7 @@
                  })
                  .unwrap_or(*original_geo);
  
@@ -1757,7 +1816,7 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
                  swap_desc.is_none_or(|desc| desc.node != node_id && desc.stack_window.is_none())
              }) {
                  (
-@@ -5787,6 +6505,14 @@
+@@ -5787,6 +6513,14 @@
              {
                  return;
              }
@@ -1774,8 +1833,8 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
  }
 diff --git a/src/shell/layout/tiling/scrolling.rs b/src/shell/layout/tiling/scrolling.rs
 --- a/src/shell/layout/tiling/scrolling.rs	1970-01-01 05:30:00.000000000 +0530
-+++ b/src/shell/layout/tiling/scrolling.rs	2027-01-01 03:45:35.963697615 +0530
-@@ -0,0 +1,1623 @@
++++ b/src/shell/layout/tiling/scrolling.rs	2027-01-01 14:04:32.169047926 +0530
+@@ -0,0 +1,1833 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
 +use crate::{
@@ -1786,7 +1845,14 @@ diff --git a/src/shell/layout/tiling/scrolling.rs b/src/shell/layout/tiling/scro
 +use id_tree::NodeId;
 +use serde::{Deserialize, Serialize};
 +use smithay::utils::{Point, Rectangle, Size};
-+use std::time::{Duration, Instant};
++use std::{
++    collections::BTreeMap,
++    fs::OpenOptions,
++    io::Write,
++    path::PathBuf,
++    time::{Duration, Instant},
++};
++use tracing::{error, warn};
 +
 +/// Minimum logical width of a column in pixels.
 +pub const MIN_COLUMN_WIDTH: i32 = 160;
@@ -1948,6 +2014,152 @@ diff --git a/src/shell/layout/tiling/scrolling.rs b/src/shell/layout/tiling/scro
 +            height_weight: 1.0,
 +            col_peer: None,
 +            left_col_anchor: None,
++        }
++    }
++}
++
++/// Persisted per-application column width & pre-maximize memory for Scrolling mode.
++#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
++pub struct SavedColumnWidth {
++    pub width_proportion: f32,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub saved_proportion: Option<f32>,
++}
++
++impl SavedColumnWidth {
++    pub fn sanitized(self) -> Self {
++        let width_proportion = if self.width_proportion.is_finite() {
++            self.width_proportion
++                .clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION)
++        } else {
++            0.5
++        };
++        let saved_proportion = self.saved_proportion.and_then(|p| {
++            p.is_finite()
++                .then(|| p.clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION))
++        });
++        Self {
++            width_proportion,
++            saved_proportion,
++        }
++    }
++
++    pub fn approx_eq(&self, other: &Self) -> bool {
++        let w_eq = (self.width_proportion - other.width_proportion).abs() < 0.001;
++        let s_eq = match (self.saved_proportion, other.saved_proportion) {
++            (Some(a), Some(b)) => (a - b).abs() < 0.001,
++            (None, None) => true,
++            _ => false,
++        };
++        w_eq && s_eq
++    }
++
++    pub fn into_restore_state(self) -> ScrollRestoreState {
++        let clean = self.sanitized();
++        ScrollRestoreState {
++            col_idx: None,
++            row_idx: 0,
++            width_proportion: clean.width_proportion,
++            saved_proportion: clean.saved_proportion,
++            height_weight: 1.0,
++            col_peer: None,
++            left_col_anchor: None,
++        }
++    }
++}
++
++/// Persistent per-app column width state stored at `$XDG_STATE_HOME/cosmic-comp/scrolling_widths.ron`,
++/// following `cosmic-comp`'s standard `DynamicConfig` RON persistence (`outputs.ron`, `numlock.ron`).
++#[derive(Debug, Clone, Default)]
++pub struct ScrollingWidthStore {
++    path: Option<PathBuf>,
++    entries: BTreeMap<String, SavedColumnWidth>,
++}
++
++impl ScrollingWidthStore {
++    pub fn load(path: Option<PathBuf>) -> Self {
++        let entries = path
++            .as_deref()
++            .filter(|p| p.exists())
++            .and_then(|p| {
++                let file = match OpenOptions::new().read(true).open(p) {
++                    Ok(f) => f,
++                    Err(err) => {
++                        warn!(?err, "Failed to open scrolling_widths.ron");
++                        return None;
++                    }
++                };
++                match ron::de::from_reader::<_, BTreeMap<String, SavedColumnWidth>>(file) {
++                    Ok(map) => Some(
++                        map.into_iter()
++                            .filter_map(|(k, v)| {
++                                let key = k.trim();
++                                (!key.is_empty()).then(|| (key.to_owned(), v.sanitized()))
++                            })
++                            .collect(),
++                    ),
++                    Err(err) => {
++                        warn!(?err, "Failed to read scrolling_widths.ron, resetting..");
++                        if let Err(rm_err) = std::fs::remove_file(p) {
++                            error!(?rm_err, "Failed to remove scrolling_widths.ron.");
++                        }
++                        None
++                    }
++                }
++            })
++            .unwrap_or_default();
++
++        Self { path, entries }
++    }
++
++    pub fn get(&self, app_id: &str) -> Option<SavedColumnWidth> {
++        let key = app_id.trim();
++        if key.is_empty() {
++            return None;
++        }
++        self.entries.get(key).copied()
++    }
++
++    /// Record an app's column width & pre-maximize state. Persists atomically only when changed.
++    pub fn record(&mut self, app_id: &str, width: SavedColumnWidth) -> bool {
++        let key = app_id.trim();
++        if key.is_empty() {
++            return false;
++        }
++        let clean = width.sanitized();
++        if self.entries.get(key).is_some_and(|prev| prev.approx_eq(&clean)) {
++            return false;
++        }
++        self.entries.insert(key.to_owned(), clean);
++        self.persist();
++        true
++    }
++
++    fn persist(&self) {
++        let Some(path) = self.path.as_ref() else {
++            return;
++        };
++        let content = match ron::ser::to_string_pretty(&self.entries, Default::default()) {
++            Ok(content) => content,
++            Err(err) => {
++                warn!(?err, "Failed to serialize scrolling_widths.ron");
++                return;
++            }
++        };
++        let tmp_path = path.with_extension("ron.tmp");
++        let write_res = OpenOptions::new()
++            .create(true)
++            .truncate(true)
++            .write(true)
++            .open(&tmp_path)
++            .and_then(|mut writer| {
++                writer.write_all(content.as_bytes())?;
++                writer.flush()
++            })
++            .and_then(|()| std::fs::rename(&tmp_path, path));
++        if let Err(err) = write_res {
++            warn!(?err, "Failed to persist {}", path.display());
++            let _ = std::fs::remove_file(&tmp_path);
 +        }
 +    }
 +}
@@ -2751,6 +2963,19 @@ diff --git a/src/shell/layout/tiling/scrolling.rs b/src/shell/layout/tiling/scro
 +            .is_some_and(|(ci, _)| (self.columns[ci].width_proportion - 1.0).abs() < 0.01)
 +    }
 +
++    /// Return the current `(width_proportion, saved_proportion)` of the column containing `node_id`.
++    pub fn column_width_for_node(&self, node_id: &NodeId) -> Option<SavedColumnWidth> {
++        let (ci, _) = self.find_node(node_id)?;
++        let col = &self.columns[ci];
++        Some(
++            SavedColumnWidth {
++                width_proportion: col.width_proportion,
++                saved_proportion: col.saved_proportion,
++            }
++            .sanitized(),
++        )
++    }
++
 +    /// Step the column width proportion by `delta_prop` (e.g. `-0.1` or `+0.1`), Niri-style.
 +    pub fn step_column_width(&mut self, node_id: &NodeId, delta_prop: f32) -> bool {
 +        let Some((ci, _)) = self.find_node(node_id) else {
@@ -3398,10 +3623,54 @@ diff --git a/src/shell/layout/tiling/scrolling.rs b/src/shell/layout/tiling/scro
 +        assert!((ws2.columns[1].width_proportion - 1.0).abs() < 0.001);
 +        assert_eq!(ws2.columns[1].saved_proportion, Some(0.5));
 +    }
++
++    #[test]
++    fn scrolling_width_store_persists_round_trip_and_skips_redundant_writes() {
++        let path = std::env::temp_dir().join(format!(
++            "cosmic-comp-scrolling-widths-test-{}.ron",
++            std::process::id()
++        ));
++        let _ = std::fs::remove_file(&path);
++
++        let mut store = ScrollingWidthStore::load(Some(path.clone()));
++        assert!(store.get("google-chrome").is_none());
++        assert!(!store.record("   ", SavedColumnWidth { width_proportion: 1.0, saved_proportion: None }));
++
++        let chrome = SavedColumnWidth {
++            width_proportion: 1.0,
++            saved_proportion: Some(0.5),
++        };
++        assert!(store.record("google-chrome", chrome));
++        // Repeat identical write must be a no-op (returns false, avoids NVMe churn).
++        assert!(!store.record("google-chrome", chrome));
++
++        let zed = SavedColumnWidth {
++            width_proportion: 2.0 / 3.0,
++            saved_proportion: None,
++        };
++        assert!(store.record("dev.zed.Zed", zed));
++
++        // Reload fresh from disk and verify exact round-trip + restore into ScrollingState.
++        let reloaded = ScrollingWidthStore::load(Some(path.clone()));
++        let loaded_chrome = reloaded.get("google-chrome").unwrap();
++        assert!((loaded_chrome.width_proportion - 1.0).abs() < 0.001);
++        assert_eq!(loaded_chrome.saved_proportion, Some(0.5));
++        let loaded_zed = reloaded.get("dev.zed.Zed").unwrap();
++        assert!((loaded_zed.width_proportion - 2.0 / 3.0).abs() < 0.001);
++
++        let ids = make_ids(1);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        state.restore_node(ids[0].clone(), loaded_chrome.into_restore_state(), None);
++        assert!((state.columns[0].width_proportion - 1.0).abs() < 0.001);
++        assert!(state.toggle_maximize_column(&ids[0]));
++        assert!((state.columns[0].width_proportion - 0.5).abs() < 0.001);
++
++        let _ = std::fs::remove_file(&path);
++    }
 +}
 diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 --- a/src/shell/mod.rs	2026-12-31 18:55:37.422417606 +0530
-+++ b/src/shell/mod.rs	2027-01-01 03:45:36.043697521 +0530
++++ b/src/shell/mod.rs	2027-01-01 14:05:24.117502521 +0530
 @@ -4,7 +4,7 @@
  use indexmap::IndexMap;
  use layout::{TilingExceptions, WorkspaceAssignments};
@@ -3420,11 +3689,11 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 +        element::CosmicStack,
 +        focus::FocusTarget,
 +        grabs::fullscreen_items,
-+        layout::tiling::{PlaceholderType, ScrollingConfig, TilingMode},
++        layout::tiling::{PlaceholderType, SavedColumnWidth, ScrollingConfig, ScrollingWidthStore, TilingMode},
      },
      utils,
      wayland::{
-@@ -282,9 +284,16 @@
+@@ -282,9 +284,17 @@
      pub output: Output,
  }
  
@@ -3438,10 +3707,11 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
  pub struct Shell {
      pub workspaces: Workspaces,
 +    pub scratchpad: VecDeque<ScratchpadEntry>,
++    pub scrolling_widths: ScrollingWidthStore,
  
      // Can't make this into a HashSet. See https://github.com/pop-os/cosmic-comp/pull/1902
      pub pending_windows: Vec<PendingWindow>,
-@@ -390,6 +399,9 @@
+@@ -390,6 +400,9 @@
      pub active: usize,
      pub group: WorkspaceGroupHandle,
      tiling_enabled: bool,
@@ -3451,7 +3721,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      output: Output,
      theme: cosmic::Theme,
      appearance: AppearanceConfig,
-@@ -404,6 +416,8 @@
+@@ -404,6 +417,8 @@
      group_handle: &WorkspaceGroupHandle,
      active: bool,
      tiling: bool,
@@ -3460,7 +3730,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      theme: cosmic::Theme,
      appearance: AppearanceConfig,
  ) -> Workspace {
-@@ -429,10 +443,12 @@
+@@ -429,10 +444,12 @@
              | WorkspaceCapabilities::Pin
              | WorkspaceCapabilities::Move,
      );
@@ -3474,7 +3744,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          theme.clone(),
          appearance,
      )
-@@ -444,6 +460,8 @@
+@@ -444,6 +461,8 @@
      output: &Output,
      group_handle: &WorkspaceGroupHandle,
      active: bool,
@@ -3483,7 +3753,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      theme: cosmic::Theme,
      appearance: AppearanceConfig,
  ) -> Workspace {
-@@ -474,10 +492,12 @@
+@@ -474,10 +493,12 @@
          state.set_workspace_name(&workspace_handle, name);
      }
  
@@ -3497,7 +3767,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          theme.clone(),
          appearance,
      )
-@@ -514,6 +534,9 @@
+@@ -514,6 +535,9 @@
          state: &mut WorkspaceUpdateGuard<'_, State>,
          output: &Output,
          tiling_enabled: bool,
@@ -3507,7 +3777,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          theme: &cosmic::Theme,
          appearance: AppearanceConfig,
      ) -> WorkspaceSet {
-@@ -525,6 +548,9 @@
+@@ -525,6 +549,9 @@
              active: 0,
              group: group_handle,
              tiling_enabled,
@@ -3517,7 +3787,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              theme: theme.clone(),
              sticky_layer,
              minimized_windows: Vec::new(),
-@@ -534,6 +560,14 @@
+@@ -534,6 +561,14 @@
          }
      }
  
@@ -3532,7 +3802,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      fn refresh_focus_stacks(&mut self) {
          for workspace in &mut self.workspaces {
              workspace.refresh_focus_stack();
-@@ -648,12 +682,16 @@
+@@ -648,12 +683,16 @@
      }
  
      fn add_empty_workspace(&mut self, state: &mut WorkspaceUpdateGuard<State>) {
@@ -3549,7 +3819,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              self.theme.clone(),
              self.appearance,
          );
-@@ -883,6 +921,9 @@
+@@ -883,6 +922,9 @@
      mode: WorkspaceMode,
      autotile: bool,
      autotile_behavior: TileBehavior,
@@ -3559,7 +3829,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      theme: cosmic::Theme,
      appearance: AppearanceConfig,
      // Persisted workspace to add on first `output_add`
-@@ -899,6 +940,9 @@
+@@ -899,6 +941,9 @@
              mode: config.cosmic_conf.workspaces.workspace_mode,
              autotile: config.cosmic_conf.autotile,
              autotile_behavior: config.cosmic_conf.autotile_behavior,
@@ -3569,7 +3839,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              theme,
              appearance: config.cosmic_conf.appearance_settings,
              persisted_workspaces: config.cosmic_conf.pinned_workspaces.clone(),
-@@ -955,6 +999,9 @@
+@@ -955,6 +1000,9 @@
                      workspace_state,
                      output,
                      self.autotile,
@@ -3579,7 +3849,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                      &self.theme,
                      self.appearance,
                  )
-@@ -962,13 +1009,16 @@
+@@ -962,13 +1010,16 @@
          workspace_state.add_group_output(&set.group, output);
  
          // If this is the first output added, create workspaces for pinned workspaces from config
@@ -3597,7 +3867,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                  self.theme.clone(),
                  self.appearance,
              );
-@@ -1295,6 +1345,7 @@
+@@ -1295,6 +1346,7 @@
                          if x.is_none() {
                              // create missing workspace
                              let (output, set) = self.sets.get_index_mut(i).unwrap();
@@ -3605,7 +3875,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                              set.workspaces.insert(
                                  j,
                                  create_workspace(
-@@ -1303,6 +1354,8 @@
+@@ -1303,6 +1355,8 @@
                                      &set.group,
                                      false,
                                      config.cosmic_conf.autotile,
@@ -3614,7 +3884,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                                      self.theme.clone(),
                                      self.appearance,
                                  ),
-@@ -1601,6 +1654,44 @@
+@@ -1601,6 +1655,44 @@
          self.apply_tile_change(guard, seats);
      }
  
@@ -3659,15 +3929,16 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      pub fn persist(&self, config: &Config) {
          let pinned_workspaces: Vec<PinnedWorkspace> = self
              .sets
-@@ -1815,6 +1906,7 @@
+@@ -1815,6 +1907,8 @@
  
          Shell {
              workspaces: Workspaces::new(config, theme.clone()),
 +            scratchpad: VecDeque::new(),
++            scrolling_widths: config.dynamic_conf.scrolling_widths().clone(),
              seats: Seats::new(),
  
              pending_windows: Vec::new(),
-@@ -2302,6 +2394,12 @@
+@@ -2302,6 +2396,12 @@
                          .find_map(|w| w.element_for_surface(surface))
                  })
          })
@@ -3680,7 +3951,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      }
  
      fn parent_of(&self, window: &CosmicSurface) -> Option<KeyboardFocusTarget> {
-@@ -2427,7 +2525,10 @@
+@@ -2427,7 +2527,10 @@
                              .mapped()
                              .any(|(m, _)| m.windows().any(|(s, _)| &s == surface))
                  })
@@ -3692,7 +3963,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      }
  
      pub fn space_for(&self, mapped: &CosmicMapped) -> Option<&Workspace> {
-@@ -2788,6 +2889,17 @@
+@@ -2788,6 +2891,17 @@
          xdg_activation_state: &XdgActivationState,
          workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
      ) {
@@ -3710,7 +3981,82 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          match &self.overview_mode {
              OverviewMode::Started(trigger, timestamp)
                  if Instant::now().duration_since(*timestamp) > ANIMATION_DURATION =>
-@@ -3467,6 +3579,39 @@
+@@ -3301,9 +3415,19 @@
+                 workspace.unmaximize_request(&mapped);
+             }
+             let focus_stack = workspace.focus_stack.get(&seat);
+-            workspace
++            let remembered_width = workspace
+                 .tiling_layer
+-                .map(mapped.clone(), Some(focus_stack.iter()), None);
++                .scrolling
++                .is_scrolling()
++                .then(|| self.scrolling_widths.get(&window.app_id()))
++                .flatten()
++                .map(SavedColumnWidth::into_restore_state);
++            workspace.tiling_layer.map_with_scroll(
++                mapped.clone(),
++                Some(focus_stack.iter()),
++                None,
++                remembered_width,
++            );
+         }
+ 
+         if should_be_sticky {
+@@ -3414,6 +3538,7 @@
+                     .position(|(s, _)| &s == surface)
+                     .map(|idx| (idx, m.clone()))
+             });
++            let mut closed_scroll_width: Option<(String, SavedColumnWidth)> = None;
+             let surface = if let Some((idx, mapped)) = sticky_res {
+                 if let Some(stack) = mapped.stack_ref() {
+                     stack.remove_idx(idx)
+@@ -3444,16 +3569,43 @@
+                             .active_window(),
+                     )
+                 }
+-            } else if let Some((surface, _)) = set
++            } else if let Some((surface, restore_data)) = set
+                 .workspaces
+                 .iter_mut()
+                 .find_map(|w| w.unmap_surface(surface))
+             {
++                let scroll_state = match &restore_data {
++                    WorkspaceRestoreData::Tiling(TilingRestoreData { state: Some(st), .. }) => {
++                        st.scrolling.as_ref()
++                    }
++                    WorkspaceRestoreData::Fullscreen(Some(FullscreenRestoreData {
++                        previous_state:
++                            FullscreenRestoreState::Tiling {
++                                state: TilingRestoreData { state: Some(st), .. },
++                                ..
++                            },
++                        ..
++                    })) => st.scrolling.as_ref(),
++                    _ => None,
++                };
++                if let Some(s) = scroll_state {
++                    closed_scroll_width = Some((
++                        surface.app_id(),
++                        SavedColumnWidth {
++                            width_proportion: s.width_proportion,
++                            saved_proportion: s.saved_proportion,
++                        },
++                    ));
++                }
+                 Some(surface)
+             } else {
+                 None
+             };
+ 
++            if let Some((app_id, width)) = closed_scroll_width {
++                self.scrolling_widths.record(&app_id, width);
++            }
++
+             if let Some(surface) = surface {
+                 toplevel_info.remove_toplevel(&surface);
+                 return Some(PendingWindow {
+@@ -3467,6 +3619,39 @@
              }
          }
  
@@ -3750,7 +4096,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          None
      }
  
-@@ -3663,10 +3808,17 @@
+@@ -3663,10 +3848,17 @@
          }
          toplevel_enter_workspace(window, to);
  
@@ -3772,7 +4118,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          // update fullscreen state to restore to the new workspace
          if let WorkspaceRestoreData::Fullscreen(Some(FullscreenRestoreData {
              previous_state: previous,
-@@ -3795,10 +3947,11 @@
+@@ -3795,10 +3987,11 @@
                      to_workspace.unmaximize_request(&mapped);
                  }
                  let focus_stack = seat.map(|seat| to_workspace.focus_stack.get(seat));
@@ -3785,7 +4131,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                  );
                  mapped.into()
              } else if let WorkspaceRestoreData::Fullscreen(previous) = window_state {
-@@ -3903,11 +4056,20 @@
+@@ -3903,11 +4096,20 @@
              {
                  to_workspace.unmaximize_request(&mapped);
              }
@@ -3807,7 +4153,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              );
          }
  
-@@ -4676,6 +4838,25 @@
+@@ -4676,6 +4878,30 @@
          if self.block_by_modal_child(&window.active_window(), modal) {
              return;
          }
@@ -3826,14 +4172,19 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 +                        && w.tiling_layer.mapped().any(|(m, _)| m == window)
 +                })
 +            {
-+                workspace.tiling_layer.toggle_maximize_column(window);
++                if workspace.tiling_layer.toggle_maximize_column(window)
++                    && let Some(saved) = workspace.tiling_layer.column_width_for(window)
++                {
++                    self.scrolling_widths
++                        .record(&window.active_window().app_id(), saved);
++                }
 +                return;
 +            }
 +        }
          if window.is_maximized(true) {
              self.unmaximize_request(window, ModalBehavior::Ignore);
          } else {
-@@ -4686,6 +4867,377 @@
+@@ -4686,6 +4912,409 @@
          }
      }
  
@@ -3884,18 +4235,38 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 +        }
 +    }
 +
++    pub fn remember_scrolling_width_for(&mut self, mapped: &CosmicMapped) {
++        let app_id = mapped.active_window().app_id();
++        if app_id.trim().is_empty() {
++            return;
++        }
++        if let Some(saved) = self.workspaces.spaces().find_map(|ws| {
++            (ws.tiling_enabled && ws.tiling_layer.scrolling.is_scrolling())
++                .then(|| ws.tiling_layer.column_width_for(mapped))
++                .flatten()
++        }) {
++            self.scrolling_widths.record(&app_id, saved);
++        }
++    }
++
 +    pub fn scroll_cycle_column_width(&mut self, seat: &Seat<State>) -> bool {
 +        let Some(window) = self.focused_tiled_window_in_active(seat) else {
 +            return false;
 +        };
 +        let output = seat.active_output();
-+        let Some(workspace) = self.active_space_mut(&output) else {
-+            return false;
++        let changed = {
++            let Some(workspace) = self.active_space_mut(&output) else {
++                return false;
++            };
++            if !workspace.tiling_enabled {
++                return false;
++            }
++            workspace.tiling_layer.cycle_column_width(&window)
 +        };
-+        if !workspace.tiling_enabled {
-+            return false;
++        if changed {
++            self.remember_scrolling_width_for(&window);
 +        }
-+        workspace.tiling_layer.cycle_column_width(&window)
++        changed
 +    }
 +
 +    pub fn scroll_step_column_width(&mut self, seat: &Seat<State>, delta_prop: f32) -> bool {
@@ -3903,15 +4274,21 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 +            return false;
 +        };
 +        let output = seat.active_output();
-+        let Some(workspace) = self.active_space_mut(&output) else {
-+            return false;
++        let changed = {
++            let Some(workspace) = self.active_space_mut(&output) else {
++                return false;
++            };
++            if !workspace.tiling_enabled {
++                return false;
++            }
++            workspace
++                .tiling_layer
++                .step_column_width(&window, delta_prop)
 +        };
-+        if !workspace.tiling_enabled {
-+            return false;
++        if changed {
++            self.remember_scrolling_width_for(&window);
 +        }
-+        workspace
-+            .tiling_layer
-+            .step_column_width(&window, delta_prop)
++        changed
 +    }
 +
 +    pub fn scroll_step_row_height(&mut self, seat: &Seat<State>, delta_prop: f32) -> bool {
@@ -4143,13 +4520,19 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 +            return false;
 +        };
 +        let output = seat.active_output();
-+        let Some(workspace) = self.active_space_mut(&output) else {
-+            return false;
++        let changed = {
++            let Some(workspace) = self.active_space_mut(&output) else {
++                return false;
++            };
++            if !workspace.tiling_enabled {
++                return false;
++            }
++            workspace.tiling_layer.toggle_maximize_column(&window)
 +        };
-+        if !workspace.tiling_enabled {
-+            return false;
++        if changed {
++            self.remember_scrolling_width_for(&window);
 +        }
-+        workspace.tiling_layer.toggle_maximize_column(&window)
++        changed
 +    }
 +
 +    pub fn scroll_center_column(&mut self, seat: &Seat<State>) -> bool {
@@ -4211,7 +4594,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      pub fn minimize_request<S>(&mut self, surface: &S, modal: ModalBehavior)
      where
          CosmicSurface: PartialEq<S>,
-@@ -4803,7 +5355,23 @@
+@@ -4803,7 +5432,29 @@
              let geometry = set.sticky_layer.element_geometry(mapped).unwrap();
              (ManagedLayer::Sticky, &mut set.sticky_layer, geometry)
          } else if let Some(workspace) = self.space_for_mut(mapped) {
@@ -4225,10 +4608,16 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 +                // In Scrolling mode, client maximize requests (double-click titlebar,
 +                // maximize button, or initial `should_be_maximized`) expand the column
 +                // natively inside the strip instead of overlaying floating_layer.
-+                if animate {
-+                    workspace.tiling_layer.toggle_maximize_column(mapped);
++                let changed = if animate {
++                    workspace.tiling_layer.toggle_maximize_column(mapped)
 +                } else {
-+                    workspace.tiling_layer.set_maximize_column(mapped, true);
++                    workspace.tiling_layer.set_maximize_column(mapped, true)
++                };
++                if changed
++                    && let Some(saved) = workspace.tiling_layer.column_width_for(mapped)
++                {
++                    self.scrolling_widths
++                        .record(&mapped.active_window().app_id(), saved);
 +                }
 +                return;
 +            }
@@ -4236,7 +4625,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                  ManagedLayer::Tiling
              } else {
                  ManagedLayer::Floating
-@@ -4869,9 +5437,22 @@
+@@ -4869,9 +5520,30 @@
                  None
              }
          } else if let Some(workspace) = self.space_for_mut(mapped) {
@@ -4249,11 +4638,19 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 +                && workspace.is_tiled(&mapped.active_window())
 +                && workspace.tiling_layer.is_column_maximized(mapped)
 +            {
-+                workspace.tiling_layer.set_maximize_column(mapped, false);
-+                workspace
++                let changed = workspace.tiling_layer.set_maximize_column(mapped, false);
++                let saved = changed
++                    .then(|| workspace.tiling_layer.column_width_for(mapped))
++                    .flatten();
++                let geo = workspace
 +                    .tiling_layer
 +                    .element_geometry(mapped)
-+                    .map(|geo| geo.size.as_logical())
++                    .map(|geo| geo.size.as_logical());
++                if let Some(saved) = saved {
++                    self.scrolling_widths
++                        .record(&mapped.active_window().app_id(), saved);
++                }
++                geo
 +            } else {
 +                workspace
 +                    .unmaximize_request(mapped)
@@ -4262,6 +4659,15 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          } else {
              None
          }
+@@ -5020,6 +5692,8 @@
+                 mapped.set_resizing(false);
+                 *resize_state = Some(ResizeState::WaitingForCommit(data));
+             }
++            drop(resize_state);
++            self.remember_scrolling_width_for(&mapped);
+         }
+     }
+ 
 diff --git a/src/shell/workspace.rs b/src/shell/workspace.rs
 --- a/src/shell/workspace.rs	2026-12-31 18:55:37.391285676 +0530
 +++ b/src/shell/workspace.rs	2027-01-01 03:45:36.060697501 +0530

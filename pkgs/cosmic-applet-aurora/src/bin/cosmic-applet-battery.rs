@@ -802,7 +802,7 @@ impl cosmic::Application for BatteryApplet {
         let mut body = column![]
             .spacing(8)
             .padding([10, 0])
-            .width(Length::Fixed(310.0));
+            .width(Length::Fill);
 
         // 1. Battery Hero Card
         if let Some(ref b) = self.battery {
@@ -999,10 +999,7 @@ impl cosmic::Application for BatteryApplet {
                 .into(),
         ));
 
-        self.core
-            .applet
-            .popup_container(widget::container(body))
-            .into()
+        self.core.applet.popup_container(body).into()
     }
 }
 

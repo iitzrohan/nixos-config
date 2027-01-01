@@ -571,7 +571,11 @@ pub fn format_bytes_rate(bytes_per_sec: f64) -> String {
 }
 
 pub fn format_bytes_short(bytes_per_sec: f64) -> String {
-    if bytes_per_sec >= 1_000_000.0 {
+    if bytes_per_sec >= 1_000_000_000.0 {
+        format!("{:.1}G", bytes_per_sec / 1_000_000_000.0)
+    } else if bytes_per_sec >= 100_000_000.0 {
+        format!("{:.0}M", bytes_per_sec / 1_000_000.0)
+    } else if bytes_per_sec >= 1_000_000.0 {
         format!("{:.1}M", bytes_per_sec / 1_000_000.0)
     } else if bytes_per_sec >= 1_000.0 {
         format!("{:.0}K", bytes_per_sec / 1_000.0)
