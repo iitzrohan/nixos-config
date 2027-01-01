@@ -32,7 +32,9 @@ let
       "com.system76.CosmicFiles"
       "com.system76.CosmicStore"
     ]
-    ++ lib.optional config.my.gaming.enable "steam";
+    ++ lib.optional config.my.gaming.enable "steam"
+    ++ lib.optional config.my.social.telegram.enable "org.telegram.desktop"
+    ++ lib.optional config.my.social.discord.enable "vesktop";
 
   dockFavoritesRon = pkgs.writeText "cosmic-dock-favorites" (
     "[\n" + lib.concatMapStrings (id: "    \"${id}\",\n") dockFavorites + "]\n"

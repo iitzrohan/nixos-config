@@ -17,6 +17,7 @@
     ./profiles/continuity.nix
     ./profiles/shell.nix
     ./profiles/dev.nix
+    ./profiles/social.nix
     ./profiles/antigravity.nix
     ./profiles/gaming.nix
     ./profiles/containers.nix

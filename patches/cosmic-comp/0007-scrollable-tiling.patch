@@ -1,6 +1,6 @@
-diff --git a/src/config/mod.rs b/src/config/mod.rs
---- a/src/config/mod.rs	2026-12-31 18:55:37.421628405 +0530
-+++ b/src/config/mod.rs	2027-01-01 14:05:24.050509799 +0530
+diff -Nru stage6/src/config/mod.rs stage7/src/config/mod.rs
+--- a/src/config/mod.rs	2027-01-01 15:49:27.153488304 +0530
++++ b/src/config/mod.rs	2027-01-01 15:51:25.758179195 +0530
 @@ -2,7 +2,10 @@
  
  use crate::{
@@ -137,9 +137,9 @@ diff --git a/src/config/mod.rs b/src/config/mod.rs
              _ => {}
          }
      }
-diff --git a/src/input/actions.rs b/src/input/actions.rs
---- a/src/input/actions.rs	2026-12-31 18:55:37.419333519 +0530
-+++ b/src/input/actions.rs	2026-12-31 21:48:18.712856846 +0530
+diff -Nru stage6/src/input/actions.rs stage7/src/input/actions.rs
+--- a/src/input/actions.rs	2027-01-01 15:51:13.472268126 +0530
++++ b/src/input/actions.rs	2027-01-01 15:51:25.760288761 +0530
 @@ -180,6 +180,7 @@
                      self.spawn_command(command.clone());
                  }
@@ -148,7 +148,7 @@ diff --git a/src/input/actions.rs b/src/input/actions.rs
          }
      }
  
-@@ -1063,7 +1064,80 @@
+@@ -1057,7 +1058,80 @@
                  }
              }
  
@@ -230,9 +230,9 @@ diff --git a/src/input/actions.rs b/src/input/actions.rs
  
              x @ Action::ZoomIn | x @ Action::ZoomOut => {
                  let change = {
-diff --git a/src/input/gestures/mod.rs b/src/input/gestures/mod.rs
---- a/src/input/gestures/mod.rs	2026-12-31 18:55:37.413715862 +0530
-+++ b/src/input/gestures/mod.rs	2026-12-31 19:04:28.622581484 +0530
+diff -Nru stage6/src/input/gestures/mod.rs stage7/src/input/gestures/mod.rs
+--- a/src/input/gestures/mod.rs	2027-01-01 15:49:27.150505861 +0530
++++ b/src/input/gestures/mod.rs	2027-01-01 15:51:25.761179173 +0530
 @@ -17,6 +17,7 @@
  pub enum SwipeAction {
      NextWorkspace,
@@ -252,9 +252,9 @@ diff --git a/src/input/gestures/mod.rs b/src/input/gestures/mod.rs
  }
  
  #[derive(Debug, Clone)]
-diff --git a/src/input/mod.rs b/src/input/mod.rs
---- a/src/input/mod.rs	2026-12-31 18:55:37.414311151 +0530
-+++ b/src/input/mod.rs	2026-12-31 22:23:53.339722577 +0530
+diff -Nru stage6/src/input/mod.rs stage7/src/input/mod.rs
+--- a/src/input/mod.rs	2027-01-01 15:49:27.150505861 +0530
++++ b/src/input/mod.rs	2027-01-01 15:51:25.762398393 +0530
 @@ -1233,6 +1233,15 @@
                      self.common.idle_notifier_state.notify_activity(&seat);
                      let mut activate_action: Option<SwipeAction> = None;
@@ -400,9 +400,9 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
                              Some(action) if !event.cancelled() && gesture_state.delta >= 35.0 => {
                                  self.handle_swipe_action(action, &seat);
                              }
-diff --git a/src/shell/focus/mod.rs b/src/shell/focus/mod.rs
---- a/src/shell/focus/mod.rs	2026-12-31 18:55:37.391017145 +0530
-+++ b/src/shell/focus/mod.rs	2026-12-31 19:04:28.616581513 +0530
+diff -Nru stage6/src/shell/focus/mod.rs stage7/src/shell/focus/mod.rs
+--- a/src/shell/focus/mod.rs	2027-01-01 15:49:27.150834093 +0530
++++ b/src/shell/focus/mod.rs	2027-01-01 15:51:25.762654115 +0530
 @@ -312,7 +312,7 @@
          let mut focus_stack = workspace.focus_stack.get_mut(seat);
          if Some(&target) != focus_stack.last() {
@@ -423,9 +423,9 @@ diff --git a/src/shell/focus/mod.rs b/src/shell/focus/mod.rs
      }
  
      fn update_active(&mut self) {
-diff --git a/src/shell/layout/tiling/grabs/resize.rs b/src/shell/layout/tiling/grabs/resize.rs
---- a/src/shell/layout/tiling/grabs/resize.rs	2026-12-31 18:55:37.391285676 +0530
-+++ b/src/shell/layout/tiling/grabs/resize.rs	2027-01-01 14:05:24.146499371 +0530
+diff -Nru stage6/src/shell/layout/tiling/grabs/resize.rs stage7/src/shell/layout/tiling/grabs/resize.rs
+--- a/src/shell/layout/tiling/grabs/resize.rs	2027-01-01 15:49:27.151106207 +0530
++++ b/src/shell/layout/tiling/grabs/resize.rs	2027-01-01 15:51:25.763258212 +0530
 @@ -344,6 +344,55 @@
              let tiling_layer = &mut workspace.tiling_layer;
              let gaps = tiling_layer.gaps();
@@ -482,9 +482,9 @@ diff --git a/src/shell/layout/tiling/grabs/resize.rs b/src/shell/layout/tiling/g
              let mut tree = tiling_layer.queue.trees.back().unwrap().0.copy_clone();
              match &mut self.old_tree {
                  Some(old_tree) => {
-diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
---- a/src/shell/layout/tiling/mod.rs	2026-12-31 18:55:37.402993289 +0530
-+++ b/src/shell/layout/tiling/mod.rs	2027-01-01 14:04:32.210040299 +0530
+diff -Nru stage6/src/shell/layout/tiling/mod.rs stage7/src/shell/layout/tiling/mod.rs
+--- a/src/shell/layout/tiling/mod.rs	2027-01-01 15:49:27.151106207 +0530
++++ b/src/shell/layout/tiling/mod.rs	2027-01-01 15:51:25.764105116 +0530
 @@ -76,8 +76,10 @@
  
  mod blocker;
@@ -1831,9 +1831,9 @@ diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
              processor(node_id, data, geo, original_geo, alpha, animating)
          });
  }
-diff --git a/src/shell/layout/tiling/scrolling.rs b/src/shell/layout/tiling/scrolling.rs
+diff -Nru stage6/src/shell/layout/tiling/scrolling.rs stage7/src/shell/layout/tiling/scrolling.rs
 --- a/src/shell/layout/tiling/scrolling.rs	1970-01-01 05:30:00.000000000 +0530
-+++ b/src/shell/layout/tiling/scrolling.rs	2027-01-01 14:04:32.169047926 +0530
++++ b/src/shell/layout/tiling/scrolling.rs	2027-01-01 15:51:25.764601393 +0530
 @@ -0,0 +1,1833 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
@@ -3668,9 +3668,9 @@ diff --git a/src/shell/layout/tiling/scrolling.rs b/src/shell/layout/tiling/scro
 +        let _ = std::fs::remove_file(&path);
 +    }
 +}
-diff --git a/src/shell/mod.rs b/src/shell/mod.rs
---- a/src/shell/mod.rs	2026-12-31 18:55:37.422417606 +0530
-+++ b/src/shell/mod.rs	2027-01-01 14:05:24.117502521 +0530
+diff -Nru stage6/src/shell/mod.rs stage7/src/shell/mod.rs
+--- a/src/shell/mod.rs	2027-01-01 15:51:13.441268355 +0530
++++ b/src/shell/mod.rs	2027-01-01 15:52:01.939935824 +0530
 @@ -4,7 +4,7 @@
  use indexmap::IndexMap;
  use layout::{TilingExceptions, WorkspaceAssignments};
@@ -3721,7 +3721,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      output: Output,
      theme: cosmic::Theme,
      appearance: AppearanceConfig,
-@@ -404,6 +417,8 @@
+@@ -406,6 +419,8 @@
      group_handle: &WorkspaceGroupHandle,
      active: bool,
      tiling: bool,
@@ -3730,7 +3730,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      theme: cosmic::Theme,
      appearance: AppearanceConfig,
  ) -> Workspace {
-@@ -429,10 +444,12 @@
+@@ -431,10 +446,12 @@
              | WorkspaceCapabilities::Pin
              | WorkspaceCapabilities::Move,
      );
@@ -3744,7 +3744,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          theme.clone(),
          appearance,
      )
-@@ -444,6 +461,8 @@
+@@ -446,6 +463,8 @@
      output: &Output,
      group_handle: &WorkspaceGroupHandle,
      active: bool,
@@ -3753,7 +3753,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      theme: cosmic::Theme,
      appearance: AppearanceConfig,
  ) -> Workspace {
-@@ -474,10 +493,12 @@
+@@ -476,10 +495,12 @@
          state.set_workspace_name(&workspace_handle, name);
      }
  
@@ -3767,17 +3767,17 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          theme.clone(),
          appearance,
      )
-@@ -514,6 +535,9 @@
-         state: &mut WorkspaceUpdateGuard<'_, State>,
+@@ -517,6 +538,9 @@
          output: &Output,
          tiling_enabled: bool,
+         sparse_slots: bool,
 +        default_tiling_mode: TilingMode,
 +        scrolling_config: ScrollingConfig,
 +        workspace_tiling_modes: BTreeMap<String, TilingMode>,
          theme: &cosmic::Theme,
          appearance: AppearanceConfig,
      ) -> WorkspaceSet {
-@@ -525,6 +549,9 @@
+@@ -528,6 +552,9 @@
              active: 0,
              group: group_handle,
              tiling_enabled,
@@ -3787,8 +3787,24 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              theme: theme.clone(),
              sticky_layer,
              minimized_windows: Vec::new(),
-@@ -534,6 +561,14 @@
+@@ -554,12 +581,15 @@
+             return existing;
          }
+         let was_empty = self.workspaces.is_empty();
++        let mode = self.mode_for_index(usize::from(slot - 1));
+         let mut workspace = create_workspace(
+             state,
+             &self.output,
+             &self.group,
+             was_empty,
+             self.tiling_enabled,
++            mode,
++            self.scrolling_config.clone(),
+             self.theme.clone(),
+             self.appearance,
+         );
+@@ -623,6 +653,14 @@
+         changed
      }
  
 +    fn mode_for_index(&self, idx: usize) -> TilingMode {
@@ -3802,10 +3818,10 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      fn refresh_focus_stacks(&mut self) {
          for workspace in &mut self.workspaces {
              workspace.refresh_focus_stack();
-@@ -648,12 +683,16 @@
-     }
- 
-     fn add_empty_workspace(&mut self, state: &mut WorkspaceUpdateGuard<State>) {
+@@ -742,12 +780,16 @@
+             self.ensure_slot(slot, state);
+             return;
+         }
 +        let idx = self.workspaces.len();
 +        let mode = self.mode_for_index(idx);
          let workspace = create_workspace(
@@ -3819,7 +3835,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              self.theme.clone(),
              self.appearance,
          );
-@@ -883,6 +922,9 @@
+@@ -995,6 +1037,9 @@
      mode: WorkspaceMode,
      autotile: bool,
      autotile_behavior: TileBehavior,
@@ -3829,7 +3845,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      theme: cosmic::Theme,
      appearance: AppearanceConfig,
      // Persisted workspace to add on first `output_add`
-@@ -899,6 +941,9 @@
+@@ -1011,6 +1056,9 @@
              mode: config.cosmic_conf.workspaces.workspace_mode,
              autotile: config.cosmic_conf.autotile,
              autotile_behavior: config.cosmic_conf.autotile_behavior,
@@ -3839,17 +3855,17 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              theme,
              appearance: config.cosmic_conf.appearance_settings,
              persisted_workspaces: config.cosmic_conf.pinned_workspaces.clone(),
-@@ -955,6 +1000,9 @@
-                     workspace_state,
+@@ -1096,6 +1144,9 @@
                      output,
                      self.autotile,
+                     self.sparse_slots,
 +                    self.default_tiling_mode,
 +                    self.scrolling_config.clone(),
 +                    self.workspace_tiling_modes.clone(),
                      &self.theme,
                      self.appearance,
                  )
-@@ -962,13 +1010,16 @@
+@@ -1103,13 +1154,16 @@
          workspace_state.add_group_output(&set.group, output);
  
          // If this is the first output added, create workspaces for pinned workspaces from config
@@ -3867,7 +3883,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                  self.theme.clone(),
                  self.appearance,
              );
-@@ -1295,6 +1346,7 @@
+@@ -1464,6 +1518,7 @@
                          if x.is_none() {
                              // create missing workspace
                              let (output, set) = self.sets.get_index_mut(i).unwrap();
@@ -3875,7 +3891,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                              set.workspaces.insert(
                                  j,
                                  create_workspace(
-@@ -1303,6 +1355,8 @@
+@@ -1472,6 +1527,8 @@
                                      &set.group,
                                      false,
                                      config.cosmic_conf.autotile,
@@ -3884,7 +3900,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                                      self.theme.clone(),
                                      self.appearance,
                                  ),
-@@ -1601,6 +1655,44 @@
+@@ -1813,6 +1870,46 @@
          self.apply_tile_change(guard, seats);
      }
  
@@ -3894,7 +3910,8 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 +            set.default_tiling_mode = mode;
 +            let output_name = output.name();
 +            for (idx, w) in set.workspaces.iter_mut().enumerate() {
-+                let key = format!("{output_name}:{idx}");
++                let slot_idx = w.logical_slot_index(idx);
++                let key = format!("{output_name}:{slot_idx}");
 +                if !self.workspace_tiling_modes.contains_key(&key) {
 +                    w.tiling_layer.set_tiling_mode(mode);
 +                }
@@ -3919,7 +3936,8 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 +            set.workspace_tiling_modes = modes.clone();
 +            let output_name = output.name();
 +            for (idx, w) in set.workspaces.iter_mut().enumerate() {
-+                let key = format!("{output_name}:{idx}");
++                let slot_idx = w.logical_slot_index(idx);
++                let key = format!("{output_name}:{slot_idx}");
 +                let desired = modes.get(&key).copied().unwrap_or(self.default_tiling_mode);
 +                w.tiling_layer.set_tiling_mode(desired);
 +            }
@@ -3929,7 +3947,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      pub fn persist(&self, config: &Config) {
          let pinned_workspaces: Vec<PinnedWorkspace> = self
              .sets
-@@ -1815,6 +1907,8 @@
+@@ -2027,6 +2124,8 @@
  
          Shell {
              workspaces: Workspaces::new(config, theme.clone()),
@@ -3938,7 +3956,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              seats: Seats::new(),
  
              pending_windows: Vec::new(),
-@@ -2302,6 +2396,12 @@
+@@ -2514,6 +2613,12 @@
                          .find_map(|w| w.element_for_surface(surface))
                  })
          })
@@ -3951,7 +3969,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      }
  
      fn parent_of(&self, window: &CosmicSurface) -> Option<KeyboardFocusTarget> {
-@@ -2427,7 +2527,10 @@
+@@ -2639,7 +2744,10 @@
                              .mapped()
                              .any(|(m, _)| m.windows().any(|(s, _)| &s == surface))
                  })
@@ -3963,7 +3981,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      }
  
      pub fn space_for(&self, mapped: &CosmicMapped) -> Option<&Workspace> {
-@@ -2788,6 +2891,17 @@
+@@ -3000,6 +3108,17 @@
          xdg_activation_state: &XdgActivationState,
          workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
      ) {
@@ -3981,7 +3999,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          match &self.overview_mode {
              OverviewMode::Started(trigger, timestamp)
                  if Instant::now().duration_since(*timestamp) > ANIMATION_DURATION =>
-@@ -3301,9 +3415,19 @@
+@@ -3514,9 +3633,19 @@
                  workspace.unmaximize_request(&mapped);
              }
              let focus_stack = workspace.focus_stack.get(&seat);
@@ -4003,7 +4021,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          }
  
          if should_be_sticky {
-@@ -3414,6 +3538,7 @@
+@@ -3627,6 +3756,7 @@
                      .position(|(s, _)| &s == surface)
                      .map(|idx| (idx, m.clone()))
              });
@@ -4011,7 +4029,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              let surface = if let Some((idx, mapped)) = sticky_res {
                  if let Some(stack) = mapped.stack_ref() {
                      stack.remove_idx(idx)
-@@ -3444,16 +3569,43 @@
+@@ -3657,16 +3787,43 @@
                              .active_window(),
                      )
                  }
@@ -4056,7 +4074,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              if let Some(surface) = surface {
                  toplevel_info.remove_toplevel(&surface);
                  return Some(PendingWindow {
-@@ -3467,6 +3619,39 @@
+@@ -3680,6 +3837,39 @@
              }
          }
  
@@ -4096,7 +4114,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          None
      }
  
-@@ -3663,10 +3848,17 @@
+@@ -3877,10 +4067,17 @@
          }
          toplevel_enter_workspace(window, to);
  
@@ -4118,7 +4136,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          // update fullscreen state to restore to the new workspace
          if let WorkspaceRestoreData::Fullscreen(Some(FullscreenRestoreData {
              previous_state: previous,
-@@ -3795,10 +3987,11 @@
+@@ -4009,10 +4206,11 @@
                      to_workspace.unmaximize_request(&mapped);
                  }
                  let focus_stack = seat.map(|seat| to_workspace.focus_stack.get(seat));
@@ -4131,7 +4149,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                  );
                  mapped.into()
              } else if let WorkspaceRestoreData::Fullscreen(previous) = window_state {
-@@ -3903,11 +4096,20 @@
+@@ -4117,11 +4315,20 @@
              {
                  to_workspace.unmaximize_request(&mapped);
              }
@@ -4153,7 +4171,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
              );
          }
  
-@@ -4676,6 +4878,30 @@
+@@ -4890,6 +5097,30 @@
          if self.block_by_modal_child(&window.active_window(), modal) {
              return;
          }
@@ -4184,7 +4202,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          if window.is_maximized(true) {
              self.unmaximize_request(window, ModalBehavior::Ignore);
          } else {
-@@ -4686,6 +4912,409 @@
+@@ -4900,6 +5131,410 @@
          }
      }
  
@@ -4578,7 +4596,8 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
 +            TilingMode::Scrolling => TilingMode::Grid,
 +        };
 +        workspace.tiling_layer.set_tiling_mode(next);
-+        let key = format!("{}:{}", output.name(), idx);
++        let slot_idx = workspace.logical_slot_index(idx);
++        let key = format!("{}:{}", output.name(), slot_idx);
 +        self.workspaces.workspace_tiling_modes.insert(key.clone(), next);
 +        set.workspace_tiling_modes.insert(key, next);
 +        let modes = self.workspaces.workspace_tiling_modes.clone();
@@ -4594,7 +4613,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
      pub fn minimize_request<S>(&mut self, surface: &S, modal: ModalBehavior)
      where
          CosmicSurface: PartialEq<S>,
-@@ -4803,7 +5432,29 @@
+@@ -5017,7 +5652,29 @@
              let geometry = set.sticky_layer.element_geometry(mapped).unwrap();
              (ManagedLayer::Sticky, &mut set.sticky_layer, geometry)
          } else if let Some(workspace) = self.space_for_mut(mapped) {
@@ -4625,7 +4644,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
                  ManagedLayer::Tiling
              } else {
                  ManagedLayer::Floating
-@@ -4869,9 +5520,30 @@
+@@ -5083,9 +5740,30 @@
                  None
              }
          } else if let Some(workspace) = self.space_for_mut(mapped) {
@@ -4659,7 +4678,7 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          } else {
              None
          }
-@@ -5020,6 +5692,8 @@
+@@ -5234,6 +5912,8 @@
                  mapped.set_resizing(false);
                  *resize_state = Some(ResizeState::WaitingForCommit(data));
              }
@@ -4668,9 +4687,9 @@ diff --git a/src/shell/mod.rs b/src/shell/mod.rs
          }
      }
  
-diff --git a/src/shell/workspace.rs b/src/shell/workspace.rs
---- a/src/shell/workspace.rs	2026-12-31 18:55:37.391285676 +0530
-+++ b/src/shell/workspace.rs	2027-01-01 03:45:36.060697501 +0530
+diff -Nru stage6/src/shell/workspace.rs stage7/src/shell/workspace.rs
+--- a/src/shell/workspace.rs	2027-01-01 15:51:13.383268783 +0530
++++ b/src/shell/workspace.rs	2027-01-01 15:51:25.766410334 +0530
 @@ -1,6 +1,6 @@
  use crate::backend::render::wayland::SurfaceRenderElement;
  use crate::shell::focus::FocusTarget;
@@ -4679,7 +4698,7 @@ diff --git a/src/shell/workspace.rs b/src/shell/workspace.rs
  use crate::wayland::handlers::xdg_activation::ActivationContext;
  use crate::{
      backend::render::{BackdropShader, element::AsGlowRenderer},
-@@ -388,7 +388,28 @@
+@@ -390,7 +390,28 @@
          theme: cosmic::Theme,
          appearance: AppearanceConfig,
      ) -> Workspace {
@@ -4709,7 +4728,7 @@ diff --git a/src/shell/workspace.rs b/src/shell/workspace.rs
          let floating_layer = FloatingLayout::new(theme, appearance, &output);
          let output_match = output_match_for_output(&output);
  
-@@ -422,7 +443,28 @@
+@@ -425,7 +446,28 @@
          theme: cosmic::Theme,
          appearance: AppearanceConfig,
      ) -> Self {
@@ -4739,7 +4758,7 @@ diff --git a/src/shell/workspace.rs b/src/shell/workspace.rs
          let floating_layer = FloatingLayout::new(theme, appearance, &output);
          let output_match = output_match_for_output(&output);
  
-@@ -1471,6 +1513,12 @@
+@@ -1483,6 +1525,12 @@
              self.tiling_enabled = false;
          }
          for (window, original_layer) in maximized_windows {

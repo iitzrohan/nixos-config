@@ -20,7 +20,9 @@
       #   WS 2: Browsers (Firefox, Chrome)
       #   WS 3: Harness (Antigravity)
       #   WS 4: IDEs (Zed, VS Code, JetBrains)
-      #   WS 5: Media & Gaming (Stremio, Steam, mpv)
+      #   WS 5: Media (Stremio, mpv, Spotify, VLC)
+      #   WS 6: Gaming (Steam)
+      #   WS 7: Social (Telegram, Discord / Vesktop)
       workspaceAssignments = [
         # Pass-through exceptions (first match wins): keep PiP & Steam toasts/popups in place
         {
@@ -50,8 +52,18 @@
         }
         # WS 5: Media
         {
-          appid = "^(?i)(com\\.stremio\\.Stremio|stremio(-shell-ng)?|mpv|steam|spotify|com\\.spotify\\.Client|vlc|org\\.videolan\\.VLC)$";
+          appid = "^(?i)(com\\.stremio\\.Stremio|stremio(-shell-ng)?|mpv|spotify|com\\.spotify\\.Client|vlc|org\\.videolan\\.VLC)$";
           workspace = 5;
+        }
+        # WS 6: Gaming
+        {
+          appid = "^(?i)(steam|gamescope)$";
+          workspace = 6;
+        }
+        # WS 7: Social
+        {
+          appid = "^(?i)(org\\.telegram\\.desktop|telegramdesktop|vesktop|dev\\.vencord\\.Vesktop|discord)$";
+          workspace = 7;
         }
       ];
     };
@@ -71,7 +83,11 @@
     passkeys.enable = true;
     continuity.enable = true;
     shell.modern.enable = true;
-    dev.enable = true;
+    dev = {
+      enable = true;
+      gcloud.enable = true;
+    };
+    social.enable = true;
 
     flatpak = {
       enable = true;

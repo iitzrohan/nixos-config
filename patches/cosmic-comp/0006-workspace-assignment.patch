@@ -1,8 +1,7 @@
-diff --git a/src/config/mod.rs b/src/config/mod.rs
-index f7f636c..b55cada 100644
---- a/src/config/mod.rs
-+++ b/src/config/mod.rs
-@@ -60,6 +60,46 @@ use cosmic_comp_config::{
+diff -Nru base/src/config/mod.rs stage6/src/config/mod.rs
+--- a/src/config/mod.rs	2027-01-01 15:49:27.135856737 +0530
++++ b/src/config/mod.rs	2027-01-01 15:49:27.153488304 +0530
+@@ -60,6 +60,46 @@
  pub use key_bindings::{Action, PrivateAction};
  use types::WlXkbConfig;
  
@@ -49,7 +48,7 @@ index f7f636c..b55cada 100644
  #[derive(Debug)]
  pub struct Config {
      pub dynamic_conf: DynamicConfig,
-@@ -72,6 +112,8 @@ pub struct Config {
+@@ -72,6 +112,8 @@
      pub shortcuts: Shortcuts,
      // Tiling exceptions from `com.system76.CosmicSettings.WindowRules`
      pub tiling_exceptions: Vec<ApplicationException>,
@@ -58,7 +57,7 @@ index f7f636c..b55cada 100644
      /// System actions from `com.system76.CosmicSettings.Shortcuts`
      pub system_actions: BTreeMap<shortcuts::action::System, String>,
      /// Hardware display color temperature in Kelvin (1500..=6500, 6500 = neutral)
-@@ -303,6 +345,7 @@ impl Config {
+@@ -303,6 +345,7 @@
          let window_rules_context =
              window_rules::context().expect("Failed to load window rules config");
          let tiling_exceptions = window_rules::tiling_exceptions(&window_rules_context);
@@ -66,7 +65,7 @@ index f7f636c..b55cada 100644
  
          match cosmic_config::calloop::ConfigWatchSource::new(&window_rules_context) {
              Ok(source) => {
-@@ -316,6 +359,13 @@ impl Config {
+@@ -316,6 +359,13 @@
                                      state.common.config.tiling_exceptions.iter(),
                                  );
                              }
@@ -80,7 +79,7 @@ index f7f636c..b55cada 100644
                              _ => (),
                          }
                      }
-@@ -359,6 +409,7 @@ impl Config {
+@@ -359,6 +409,7 @@
              shortcuts,
              system_actions,
              tiling_exceptions,
@@ -88,10 +87,82 @@ index f7f636c..b55cada 100644
              color_temperature,
          }
      }
-diff --git a/src/shell/layout/mod.rs b/src/shell/layout/mod.rs
-index 6c50dff..64efde5 100644
---- a/src/shell/layout/mod.rs
-+++ b/src/shell/layout/mod.rs
+diff -Nru base/src/input/actions.rs stage6/src/input/actions.rs
+--- a/src/input/actions.rs	2027-01-01 15:49:27.143185370 +0530
++++ b/src/input/actions.rs	2027-01-01 15:51:13.472268126 +0530
+@@ -224,13 +224,9 @@
+ 
+             Action::Workspace(key_num) => {
+                 let current_output = seat.active_output();
+-                let workspace = match key_num {
+-                    0 => 9,
+-                    x => x - 1,
+-                };
+-                let _ = self.common.shell.write().activate(
++                let _ = self.common.shell.write().activate_workspace_key(
+                     &current_output,
+-                    workspace as usize,
++                    key_num,
+                     WorkspaceDelta::new_shortcut(),
+                     &mut self.common.workspace_state.update(),
+                 );
+@@ -333,14 +329,14 @@
+                     return;
+                 };
+                 let follow = matches!(x, Action::MoveToWorkspace(_));
+-                let workspace = match x {
+-                    Action::MoveToWorkspace(0) | Action::SendToWorkspace(0) => 9,
+-                    Action::MoveToWorkspace(x) | Action::SendToWorkspace(x) => x - 1,
++                let key_num = match x {
++                    Action::MoveToWorkspace(n) | Action::SendToWorkspace(n) => n,
+                     _ => unreachable!(),
+                 };
+-                let res = self.common.shell.write().move_current(
++                let res = self.common.shell.write().move_current_to_workspace_key(
+                     seat,
+-                    (&focused_output, Some(workspace as usize)),
++                    &focused_output,
++                    key_num,
+                     follow,
+                     None,
+                     &mut self.common.workspace_state.update(),
+@@ -458,21 +454,19 @@
+                             .workspace_wraparound;
+ 
+                         if wraparound {
+-                            // cycle through
+-                            self.handle_shortcut_action(
+-                                if matches!(x, Action::MoveToNextWorkspace) {
+-                                    Action::MoveToWorkspace(1)
+-                                } else {
+-                                    Action::SendToWorkspace(1)
+-                                },
+-                                backend_id,
++                            // cycle through cleanly to the first existing workspace (index 0)
++                            let follow = matches!(x, Action::MoveToNextWorkspace);
++                            let res = self.common.shell.write().move_current(
+                                 seat,
+-                                serial,
+-                                time,
+-                                pattern,
+-                                direction,
+-                                false,
+-                            )
++                                (&focused_output, Some(0)),
++                                follow,
++                                None,
++                                &mut self.common.workspace_state.update(),
++                                &self.common.event_loop_handle,
++                            );
++                            if let Ok(Some((target, _point))) = res {
++                                Shell::set_focus(self, Some(&target), seat, None, follow);
++                            }
+                         }
+                     }
+                 }
+diff -Nru base/src/shell/layout/mod.rs stage6/src/shell/layout/mod.rs
+--- a/src/shell/layout/mod.rs	2027-01-01 15:49:27.115532441 +0530
++++ b/src/shell/layout/mod.rs	2027-01-01 15:51:13.403268635 +0530
 @@ -1,5 +1,6 @@
  // SPDX-License-Identifier: GPL-3.0-only
  
@@ -99,7 +170,7 @@ index 6c50dff..64efde5 100644
  use cosmic_settings_config::{shortcuts::action::Orientation, window_rules::ApplicationException};
  use regex::{Regex, RegexSet};
  use smithay::{
-@@ -100,3 +101,100 @@ pub fn has_floating_exception(exceptions: &TilingExceptions, window: &CosmicSurf
+@@ -100,3 +101,192 @@
  
      false
  }
@@ -200,11 +271,102 @@ index 6c50dff..64efde5 100644
 +            follow_focus: a.follow_focus,
 +        })
 +}
-diff --git a/src/shell/mod.rs b/src/shell/mod.rs
-index be53df4..19592b0 100644
---- a/src/shell/mod.rs
-+++ b/src/shell/mod.rs
-@@ -2,7 +2,7 @@ use calloop::LoopHandle;
++
++/// Maps `Action::Workspace(key_num)` / `MoveToWorkspace(key_num)` to a 1-based logical slot
++/// (`0` -> `10`, `1..=9` -> `1..=9`).
++pub fn sparse_slot_for_key(key_num: u8) -> u8 {
++    match key_num {
++        0 => 10,
++        x => x,
++    }
++}
++
++/// Returns the smallest positive 1-based slot number not present in `used_slots`.
++pub fn sparse_next_free_slot(used_slots: &[u8]) -> u8 {
++    (1..=u8::MAX)
++        .find(|s| !used_slots.contains(s))
++        .unwrap_or(u8::MAX)
++}
++
++/// Returns the sorted insertion index for `slot` within an ascending slice of workspace slots.
++pub fn sparse_insert_position(slots: &[Option<u8>], slot: u8) -> usize {
++    slots
++        .iter()
++        .position(|s| s.unwrap_or(u8::MAX) > slot)
++        .unwrap_or(slots.len())
++}
++
++/// Remaps an existing array index after inserting a new workspace at `insert_pos`.
++pub fn sparse_remap_after_insert(idx: usize, insert_pos: usize) -> usize {
++    if insert_pos <= idx { idx + 1 } else { idx }
++}
++
++/// Remaps an existing array index after retaining workspaces according to `kept`.
++/// Returns `None` if `idx` itself was removed or out of bounds.
++pub fn sparse_remap_after_retain(idx: usize, kept: &[bool]) -> Option<usize> {
++    if !kept.get(idx).copied().unwrap_or(false) {
++        return None;
++    }
++    let removed_before = kept.iter().take(idx).filter(|&&k| !k).count();
++    Some(idx - removed_before)
++}
++
++#[cfg(test)]
++mod sparse_workspace_tests {
++    use super::*;
++
++    #[test]
++    fn key_num_maps_to_one_based_slot() {
++        assert_eq!(sparse_slot_for_key(1), 1);
++        assert_eq!(sparse_slot_for_key(7), 7);
++        assert_eq!(sparse_slot_for_key(9), 9);
++        assert_eq!(sparse_slot_for_key(0), 10);
++    }
++
++    #[test]
++    fn next_free_slot_picks_smallest_gap() {
++        assert_eq!(sparse_next_free_slot(&[]), 1);
++        assert_eq!(sparse_next_free_slot(&[1, 2, 7]), 3);
++        assert_eq!(sparse_next_free_slot(&[2, 3, 7]), 1);
++        assert_eq!(sparse_next_free_slot(&[1, 2, 3]), 4);
++    }
++
++    #[test]
++    fn insert_position_maintains_sorted_order_and_remaps_active() {
++        // Only [1, 7] exist -> inserting 2 goes at index 1; active at 7 (idx 1) shifts to 2
++        let slots = [Some(1), Some(7)];
++        let pos = sparse_insert_position(&slots, 2);
++        assert_eq!(pos, 1);
++        assert_eq!(sparse_remap_after_insert(0, pos), 0);
++        assert_eq!(sparse_remap_after_insert(1, pos), 2);
++
++        // Inserting 1 before [2, 3, 7] goes at index 0; active at 2 (idx 0) shifts to 1
++        let slots2 = [Some(2), Some(3), Some(7)];
++        let pos2 = sparse_insert_position(&slots2, 1);
++        assert_eq!(pos2, 0);
++        assert_eq!(sparse_remap_after_insert(0, pos2), 1);
++        assert_eq!(sparse_remap_after_insert(2, pos2), 3);
++
++        // Inserting 8 after [2, 3, 7] appends at index 3; earlier indices unchanged
++        let pos3 = sparse_insert_position(&slots2, 8);
++        assert_eq!(pos3, 3);
++        assert_eq!(sparse_remap_after_insert(2, pos3), 2);
++    }
++
++    #[test]
++    fn retain_remaps_active_and_drops_removed_indices() {
++        // [1(empty), 2(active), 4(empty), 7(occupied)] -> keep [false, true, false, true]
++        let kept = [false, true, false, true];
++        assert_eq!(sparse_remap_after_retain(0, &kept), None);
++        assert_eq!(sparse_remap_after_retain(1, &kept), Some(0));
++        assert_eq!(sparse_remap_after_retain(2, &kept), None);
++        assert_eq!(sparse_remap_after_retain(3, &kept), Some(1));
++    }
++}
+diff -Nru base/src/shell/mod.rs stage6/src/shell/mod.rs
+--- a/src/shell/mod.rs	2027-01-01 15:49:27.140606307 +0530
++++ b/src/shell/mod.rs	2027-01-01 15:51:13.441268355 +0530
+@@ -2,7 +2,7 @@
  use focus::target::WindowGroup;
  use grabs::{MenuAlignment, SeatMoveGrabState};
  use indexmap::IndexMap;
@@ -213,7 +375,7 @@ index be53df4..19592b0 100644
  use std::{
      collections::HashMap,
      sync::{Mutex, atomic::Ordering},
-@@ -74,11 +74,11 @@ use smithay::{
+@@ -74,11 +74,11 @@
      },
      xwayland::X11Surface,
  };
@@ -227,7 +389,7 @@ index be53df4..19592b0 100644
      utils::{prelude::*, quirks::WORKSPACE_OVERVIEW_NAMESPACE},
      wayland::{
          handlers::{
-@@ -312,6 +312,7 @@ pub struct Shell {
+@@ -313,6 +313,7 @@
      zoom_state: Option<ZoomState>,
      appearance_conf: AppearanceConfig,
      tiling_exceptions: TilingExceptions,
@@ -235,151 +397,502 @@ index be53df4..19592b0 100644
      pending_focus_overrides: Vec<PendingFocusOverride>,
  
      #[cfg(feature = "debug")]
-@@ -669,6 +670,7 @@ impl WorkspaceSet {
-         &mut self,
-         state: &mut WorkspaceUpdateGuard<State>,
-         xdg_activation_state: &XdgActivationState,
-+        preserve_empty_gaps: bool,
-     ) {
-         // add empty at the end, if necessary
-         if self
-@@ -681,6 +683,19 @@ impl WorkspaceSet {
- 
-         // remove other empty workspaces
-         let len = self.workspaces.len();
-+        let last_needed = self
-+            .workspaces
-+            .iter()
-+            .enumerate()
-+            .rev()
-+            .find(|(i, w)| !w.can_auto_remove(xdg_activation_state) || *i == self.active)
-+            .map(|(i, _)| i)
-+            .unwrap_or(0);
-+        let need_trailing_empty = self
-+            .workspaces
-+            .get(last_needed)
-+            .is_some_and(|w| !w.is_empty() || w.pinned);
-+
-         let kept: Vec<bool> = self
-             .workspaces
-             .iter()
-@@ -692,10 +707,18 @@ impl WorkspaceSet {
-                         .get(i - 1)
-                         .is_some_and(|w| w.is_empty() && !w.pinned);
-                 let keep = if workspace.can_auto_remove(xdg_activation_state) {
--                    // Keep empty workspace if it's active, or it's the last workspace,
--                    // and the previous worspace is not both active and empty.
--                    i == self.active
--                        || (i == len - 1 && !(i == self.active + 1 && previous_is_empty))
-+                    if preserve_empty_gaps {
-+                        // Preserve slot numbering up to the highest occupied/active workspace
-+                        // while still auto-cleaning any trailing empty workspaces once closed.
-+                        i == self.active
-+                            || i < last_needed
-+                            || (i == len - 1 && need_trailing_empty)
-+                    } else {
-+                        // Keep empty workspace if it's active, or it's the last workspace,
-+                        // and the previous worspace is not both active and empty.
-+                        i == self.active
-+                            || (i == len - 1 && !(i == self.active + 1 && previous_is_empty))
-+                    }
-                 } else {
-                     true
-                 };
-@@ -863,6 +886,7 @@ pub struct Workspaces {
+@@ -392,6 +393,8 @@
+     output: Output,
+     theme: cosmic::Theme,
      appearance: AppearanceConfig,
-     // Persisted workspace to add on first `output_add`
-     persisted_workspaces: Vec<PinnedWorkspace>,
-+    preserve_empty_gaps: bool,
- }
- 
- impl Workspaces {
-@@ -877,6 +901,35 @@ impl Workspaces {
-             theme,
-             appearance: config.cosmic_conf.appearance_settings,
-             persisted_workspaces: config.cosmic_conf.pinned_workspaces.clone(),
-+            preserve_empty_gaps: !config.workspace_assignments.is_empty(),
-+        }
-+    }
-+
-+    pub fn ensure_workspace_at(
-+        &mut self,
-+        output: &Output,
-+        idx: usize,
-+        workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
-+    ) -> Option<WorkspaceHandle> {
-+        match self.mode {
-+            WorkspaceMode::OutputBound => {
-+                let set = self.sets.get_mut(output)?;
-+                while set.workspaces.len() <= idx {
-+                    set.add_empty_workspace(workspace_state);
-+                }
-+                set.workspaces.get(idx).map(|w| w.handle)
-+            }
-+            WorkspaceMode::Global => {
-+                for set in self.sets.values_mut() {
-+                    while set.workspaces.len() <= idx {
-+                        set.add_empty_workspace(workspace_state);
-+                    }
-+                }
-+                self.sets
-+                    .get(output)
-+                    .and_then(|set| set.workspaces.get(idx))
-+                    .map(|w| w.handle)
-+            }
++    sparse_slots: bool,
++    slots_dirty: bool,
+     pub sticky_layer: FloatingLayout,
+     pub minimized_windows: Vec<MinimizedWindow>,
+     pub workspaces: Vec<Workspace>,
+@@ -513,6 +516,7 @@
+         state: &mut WorkspaceUpdateGuard<'_, State>,
+         output: &Output,
+         tiling_enabled: bool,
++        sparse_slots: bool,
+         theme: &cosmic::Theme,
+         appearance: AppearanceConfig,
+     ) -> WorkspaceSet {
+@@ -530,9 +534,95 @@
+             workspaces: Vec::new(),
+             output: output.clone(),
+             appearance,
++            sparse_slots,
++            slots_dirty: false,
          }
      }
  
-@@ -1308,6 +1361,19 @@ impl Workspaces {
-                 let len = self.sets[0].workspaces.len();
-                 let mut active = self.sets[0].active;
-                 let mut keep = vec![true; len];
-+                let last_needed = (0..len)
-+                    .rev()
-+                    .find(|&i| {
-+                        i == active
-+                            || self
-+                                .sets
-+                                .values()
-+                                .any(|s| !s.workspaces[i].can_auto_remove(xdg_activation_state))
-+                    })
-+                    .unwrap_or(0);
-+                let need_trailing_empty = self.sets.values().any(|s| {
-+                    !s.workspaces[last_needed].is_empty() || s.workspaces[last_needed].pinned
-+                });
-                 // false-positive: we iterate over multiple sets
-                 #[allow(clippy::needless_range_loop)]
-                 for i in 0..len {
-@@ -1316,7 +1382,16 @@ impl Workspaces {
++    fn next_free_slot(&self) -> u8 {
++        let used: Vec<u8> = self.workspaces.iter().filter_map(|w| w.slot).collect();
++        layout::sparse_next_free_slot(&used)
++    }
++
++    fn idx_for_slot(&self, slot: u8) -> Option<usize> {
++        self.workspaces.iter().position(|w| w.slot == Some(slot))
++    }
++
++    fn ensure_slot(&mut self, slot: u8, state: &mut WorkspaceUpdateGuard<State>) -> usize {
++        let slot = slot.max(1);
++        if let Some(existing) = self.idx_for_slot(slot) {
++            return existing;
++        }
++        let was_empty = self.workspaces.is_empty();
++        let mut workspace = create_workspace(
++            state,
++            &self.output,
++            &self.group,
++            was_empty,
++            self.tiling_enabled,
++            self.theme.clone(),
++            self.appearance,
++        );
++        workspace.slot = Some(slot);
++
++        let existing_slots: Vec<Option<u8>> = self.workspaces.iter().map(|w| w.slot).collect();
++        let insert_pos = layout::sparse_insert_position(&existing_slots, slot);
++        self.workspaces.insert(insert_pos, workspace);
++        if was_empty {
++            self.active = 0;
++            self.previously_active = None;
++        } else {
++            self.active = layout::sparse_remap_after_insert(self.active, insert_pos);
++            if let Some((prev_idx, delta)) = self.previously_active {
++                self.previously_active =
++                    Some((layout::sparse_remap_after_insert(prev_idx, insert_pos), delta));
++            }
++        }
++        self.update_workspace_idxs(state);
++        self.slots_dirty = false;
++        insert_pos
++    }
++
++    fn normalize_sparse_slots(&mut self) -> bool {
++        let mut changed = false;
++        let mut used: Vec<u8> = Vec::with_capacity(self.workspaces.len());
++        for w in &mut self.workspaces {
++            match w.slot {
++                Some(s) if s >= 1 && !used.contains(&s) => used.push(s),
++                _ => {
++                    let s = layout::sparse_next_free_slot(&used);
++                    w.slot = Some(s);
++                    used.push(s);
++                    changed = true;
++                }
++            }
++        }
++        let is_sorted = self
++            .workspaces
++            .windows(2)
++            .all(|pair| pair[0].slot.unwrap_or(u8::MAX) <= pair[1].slot.unwrap_or(u8::MAX));
++        if !is_sorted {
++            let active_handle = self.workspaces.get(self.active).map(|w| w.handle);
++            let prev_handle = self
++                .previously_active
++                .and_then(|(i, d)| self.workspaces.get(i).map(|w| (w.handle, d)));
++            self.workspaces.sort_by_key(|w| w.slot.unwrap_or(u8::MAX));
++            if let Some(h) = active_handle
++                && let Some(new_active) = self.workspaces.iter().position(|w| w.handle == h)
++            {
++                self.active = new_active;
++            }
++            self.previously_active = prev_handle.and_then(|(h, d)| {
++                self.workspaces
++                    .iter()
++                    .position(|w| w.handle == h)
++                    .map(|idx| (idx, d))
++            });
++            changed = true;
++        }
++        changed
++    }
++
+     fn refresh_focus_stacks(&mut self) {
+         for workspace in &mut self.workspaces {
+             workspace.refresh_focus_stack();
+@@ -647,6 +737,11 @@
+     }
+ 
+     fn add_empty_workspace(&mut self, state: &mut WorkspaceUpdateGuard<State>) {
++        if self.sparse_slots {
++            let slot = self.next_free_slot();
++            self.ensure_slot(slot, state);
++            return;
++        }
+         let workspace = create_workspace(
+             state,
+             &self.output,
+@@ -671,6 +766,44 @@
+         state: &mut WorkspaceUpdateGuard<State>,
+         xdg_activation_state: &XdgActivationState,
+     ) {
++        if self.sparse_slots {
++            if self.workspaces.is_empty() {
++                self.add_empty_workspace(state);
++            }
++            let normalized = self.normalize_sparse_slots();
++            let prev_anim_idx = self.previously_active.map(|(idx, _)| idx);
++
++            let kept: Vec<bool> = self
++                .workspaces
++                .iter()
++                .enumerate()
++                .map(|(i, workspace)| {
++                    let keep = if workspace.can_auto_remove(xdg_activation_state) {
++                        i == self.active || prev_anim_idx == Some(i)
++                    } else {
++                        true
++                    };
++                    if !keep {
++                        state.remove_workspace(workspace.handle);
++                    }
++                    keep
++                })
++                .collect();
++
++            let mut iter = kept.iter();
++            self.workspaces.retain(|_| *iter.next().unwrap());
++            self.active = layout::sparse_remap_after_retain(self.active, &kept).unwrap_or(0);
++            self.previously_active = self.previously_active.and_then(|(idx, delta)| {
++                layout::sparse_remap_after_retain(idx, &kept).map(|new_idx| (new_idx, delta))
++            });
++
++            if normalized || self.slots_dirty || kept.iter().any(|val| !(*val)) {
++                self.update_workspace_idxs(state);
++                self.slots_dirty = false;
++            }
++            return;
++        }
++
+         // add empty at the end, if necessary
+         if self
+             .workspaces
+@@ -715,16 +848,18 @@
+             .filter(|kept| !**kept)
+             .count();
+ 
+-        if kept.iter().any(|val| !(*val)) {
++        if self.slots_dirty || kept.iter().any(|val| !(*val)) {
+             self.update_workspace_idxs(state);
++            self.slots_dirty = false;
+         }
+     }
+ 
+     fn update_workspace_idxs(&self, state: &mut WorkspaceUpdateGuard<'_, State>) {
+         for (i, workspace) in self.workspaces.iter().enumerate() {
++            let num = workspace.slot.unwrap_or(i as u8 + 1);
+             workspace_set_idx(
+                 state,
+-                i as u8 + 1,
++                num,
+                 &workspace.handle,
+                 workspace.name.as_deref(),
+             );
+@@ -864,6 +999,7 @@
+     appearance: AppearanceConfig,
+     // Persisted workspace to add on first `output_add`
+     persisted_workspaces: Vec<PinnedWorkspace>,
++    pub sparse_slots: bool,
+ }
+ 
+ impl Workspaces {
+@@ -878,9 +1014,66 @@
+             theme,
+             appearance: config.cosmic_conf.appearance_settings,
+             persisted_workspaces: config.cosmic_conf.pinned_workspaces.clone(),
++            sparse_slots: !config.workspace_assignments.is_empty(),
+         }
+     }
+ 
++    pub fn set_sparse_slots(&mut self, sparse: bool) {
++        if self.sparse_slots == sparse {
++            return;
++        }
++        self.sparse_slots = sparse;
++        for set in self.sets.values_mut().chain(self.backup_set.iter_mut()) {
++            set.sparse_slots = sparse;
++            if sparse {
++                for (i, w) in set.workspaces.iter_mut().enumerate() {
++                    if w.slot.is_none() {
++                        w.slot = Some((i + 1).min(u8::MAX as usize) as u8);
++                    }
++                }
++            } else {
++                for w in &mut set.workspaces {
++                    w.slot = None;
++                }
++            }
++            set.slots_dirty = true;
++        }
++    }
++
++    pub fn ensure_workspace_slot_idx(
++        &mut self,
++        output: &Output,
++        slot: u8,
++        workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
++    ) -> Option<usize> {
++        let slot = slot.max(1);
++        match self.mode {
++            WorkspaceMode::OutputBound => {
++                let set = self.sets.get_mut(output)?;
++                Some(set.ensure_slot(slot, workspace_state))
++            }
++            WorkspaceMode::Global => {
++                for set in self.sets.values_mut() {
++                    set.ensure_slot(slot, workspace_state);
++                }
++                self.sets.get(output).and_then(|set| set.idx_for_slot(slot))
++            }
++        }
++    }
++
++    pub fn ensure_workspace_slot(
++        &mut self,
++        output: &Output,
++        slot: u8,
++        workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
++    ) -> Option<WorkspaceHandle> {
++        let idx = self.ensure_workspace_slot_idx(output, slot, workspace_state)?;
++        self.sets
++            .get(output)
++            .and_then(|set| set.workspaces.get(idx))
++            .map(|w| w.handle)
++    }
++
+     pub fn add_output(
+         &mut self,
+         output: &Output,
+@@ -902,6 +1095,7 @@
+                     workspace_state,
+                     output,
+                     self.autotile,
++                    self.sparse_slots,
+                     &self.theme,
+                     self.appearance,
+                 )
+@@ -939,6 +1133,8 @@
+         set.workspaces.extend(moved_workspaces);
+         if set.workspaces.is_empty() {
+             set.add_empty_workspace(workspace_state);
++        } else if set.sparse_slots {
++            set.normalize_sparse_slots();
+         }
+         set.update_workspace_idxs(workspace_state);
+         for (i, workspace) in set.workspaces.iter_mut().enumerate() {
+@@ -1135,7 +1331,33 @@
+                     .position(|w| w.handle == *other_handle)
+                     .unwrap();
+                 let insert_idx = if after { idx + 1 } else { idx };
+-                new_set.workspaces.insert(insert_idx, workspace);
++                if new_set.sparse_slots {
++                    if new_output != old_output {
++                        if workspace.slot.is_none()
++                            || workspace
++                                .slot
++                                .is_some_and(|s| new_set.idx_for_slot(s).is_some())
++                        {
++                            workspace.slot = Some(new_set.next_free_slot());
++                        }
++                        new_set.workspaces.insert(insert_idx, workspace);
++                        new_set.normalize_sparse_slots();
++                    } else {
++                        let mut ordered_slots: Vec<u8> = new_set
++                            .workspaces
++                            .iter()
++                            .filter_map(|w| w.slot)
++                            .chain(workspace.slot)
++                            .collect();
++                        ordered_slots.sort_unstable();
++                        new_set.workspaces.insert(insert_idx, workspace);
++                        for (w, s) in new_set.workspaces.iter_mut().zip(ordered_slots) {
++                            w.slot = Some(s);
++                        }
++                    }
++                } else {
++                    new_set.workspaces.insert(insert_idx, workspace);
++                }
+ 
+                 new_set.active = new_set
+                     .workspaces
+@@ -1279,64 +1501,130 @@
+     ) {
+         match self.mode {
+             WorkspaceMode::Global => {
+-                let Some(max) = self.sets.values().map(|set| set.workspaces.len()).max() else {
+-                    return;
+-                };
++                if self.sparse_slots {
++                    let mut all_slots: Vec<u8> = Vec::new();
++                    for set in self.sets.values_mut() {
++                        set.normalize_sparse_slots();
++                        for w in &set.workspaces {
++                            if let Some(s) = w.slot
++                                && !all_slots.contains(&s)
++                            {
++                                all_slots.push(s);
++                            }
++                        }
++                    }
++                    if all_slots.is_empty() {
++                        all_slots.push(1);
++                    }
++                    all_slots.sort_unstable();
++                    for &slot in &all_slots {
++                        for set in self.sets.values_mut() {
++                            set.ensure_slot(slot, workspace_state);
++                        }
++                    }
+ 
+-                for set in self
+-                    .sets
+-                    .values_mut()
+-                    .filter(|set| set.workspaces.len() < max)
+-                {
+-                    while set.workspaces.len() < max {
+-                        set.add_empty_workspace(workspace_state)
++                    let Some(first_set) = self.sets.get_index(0).map(|(_, s)| s) else {
++                        return;
++                    };
++                    let len = first_set.workspaces.len();
++                    let active = first_set.active;
++                    let mut keep = vec![true; len];
++                    #[allow(clippy::needless_range_loop)]
++                    for i in 0..len {
++                        let has_windows = self
++                            .sets
++                            .values()
++                            .any(|s| !s.workspaces[i].can_auto_remove(xdg_activation_state));
++                        let in_anim = self
++                            .sets
++                            .values()
++                            .any(|s| s.previously_active.is_some_and(|(p, _)| p == i));
++                        if !has_windows && i != active && !in_anim {
++                            for workspace in self.sets.values().map(|s| &s.workspaces[i]) {
++                                workspace_state.remove_workspace(workspace.handle);
++                            }
++                            keep[i] = false;
++                        }
+                     }
+-                }
+ 
+-                // add empty at the end, if necessary
+-                if self
+-                    .sets
+-                    .values()
+-                    .flat_map(|set| set.workspaces.last())
+-                    .any(|w| !w.is_empty() || w.pinned)
+-                {
+-                    for set in self.sets.values_mut() {
+-                        set.add_empty_workspace(workspace_state);
++                    let new_active = layout::sparse_remap_after_retain(active, &keep).unwrap_or(0);
++                    let any_removed = keep.iter().any(|val| !(*val));
++                    let any_dirty = self.sets.values().any(|s| s.slots_dirty);
++                    for s in self.sets.values_mut() {
++                        let mut iter = keep.iter();
++                        s.workspaces.retain(|_| *iter.next().unwrap());
++                        s.active = new_active;
++                        s.previously_active = s.previously_active.and_then(|(idx, delta)| {
++                            layout::sparse_remap_after_retain(idx, &keep)
++                                .map(|new_idx| (new_idx, delta))
++                        });
++                        if any_removed || any_dirty {
++                            s.update_workspace_idxs(workspace_state);
++                            s.slots_dirty = false;
++                        }
+                     }
+-                }
++                } else {
++                    let Some(max) = self.sets.values().map(|set| set.workspaces.len()).max() else {
++                        return;
++                    };
+ 
+-                // remove empty workspaces in between, if they are not active
+-                let len = self.sets[0].workspaces.len();
+-                let mut active = self.sets[0].active;
+-                let mut keep = vec![true; len];
+-                // false-positive: we iterate over multiple sets
+-                #[allow(clippy::needless_range_loop)]
+-                for i in 0..len {
+-                    let has_windows = self
++                    for set in self
++                        .sets
++                        .values_mut()
++                        .filter(|set| set.workspaces.len() < max)
++                    {
++                        while set.workspaces.len() < max {
++                            set.add_empty_workspace(workspace_state)
++                        }
++                    }
++
++                    // add empty at the end, if necessary
++                    if self
+                         .sets
                          .values()
-                         .any(|s| !s.workspaces[i].can_auto_remove(xdg_activation_state));
+-                        .any(|s| !s.workspaces[i].can_auto_remove(xdg_activation_state));
++                        .flat_map(|set| set.workspaces.last())
++                        .any(|w| !w.is_empty() || w.pinned)
++                    {
++                        for set in self.sets.values_mut() {
++                            set.add_empty_workspace(workspace_state);
++                        }
++                    }
  
 -                    if !has_windows && i != active && i != len - 1 {
-+                    let should_remove = if self.preserve_empty_gaps {
-+                        !has_windows
-+                            && i != active
-+                            && i > last_needed
-+                            && !(i == len - 1 && need_trailing_empty)
-+                    } else {
-+                        !has_windows && i != active && i != len - 1
-+                    };
+-                        for workspace in self.sets.values().map(|s| &s.workspaces[i]) {
+-                            workspace_state.remove_workspace(workspace.handle);
++                    // remove empty workspaces in between, if they are not active
++                    let len = self.sets[0].workspaces.len();
++                    let mut active = self.sets[0].active;
++                    let mut keep = vec![true; len];
++                    // false-positive: we iterate over multiple sets
++                    #[allow(clippy::needless_range_loop)]
++                    for i in 0..len {
++                        let has_windows = self
++                            .sets
++                            .values()
++                            .any(|s| !s.workspaces[i].can_auto_remove(xdg_activation_state));
 +
-+                    if should_remove {
-                         for workspace in self.sets.values().map(|s| &s.workspaces[i]) {
-                             workspace_state.remove_workspace(workspace.handle);
++                        if !has_windows && i != active && i != len - 1 {
++                            for workspace in self.sets.values().map(|s| &s.workspaces[i]) {
++                                workspace_state.remove_workspace(workspace.handle);
++                            }
++                            keep[i] = false;
                          }
-@@ -1340,8 +1415,9 @@ impl Workspaces {
+-                        keep[i] = false;
+                     }
+-                }
+ 
+-                self.sets.values_mut().for_each(|s| {
+-                    let mut iter = keep.iter();
+-                    s.workspaces.retain(|_| *iter.next().unwrap());
+-                });
+-                active -= keep.iter().take(active + 1).filter(|keep| !**keep).count();
+-                self.sets.values_mut().for_each(|s| {
+-                    s.active = active;
+-                });
++                    self.sets.values_mut().for_each(|s| {
++                        let mut iter = keep.iter();
++                        s.workspaces.retain(|_| *iter.next().unwrap());
++                    });
++                    active -= keep.iter().take(active + 1).filter(|keep| !**keep).count();
++                    self.sets.values_mut().for_each(|s| {
++                        s.active = active;
++                    });
+ 
+-                if keep.iter().any(|val| !(*val)) {
+-                    for set in self.sets.values_mut() {
+-                        set.update_workspace_idxs(workspace_state);
++                    let any_dirty = self.sets.values().any(|s| s.slots_dirty);
++                    if any_dirty || keep.iter().any(|val| !(*val)) {
++                        for set in self.sets.values_mut() {
++                            set.update_workspace_idxs(workspace_state);
++                            set.slots_dirty = false;
++                        }
+                     }
                  }
              }
-             WorkspaceMode::OutputBound => {
-+                let preserve_gaps = self.preserve_empty_gaps;
-                 for set in self.sets.values_mut() {
--                    set.ensure_last_empty(workspace_state, xdg_activation_state);
-+                    set.ensure_last_empty(workspace_state, xdg_activation_state, preserve_gaps);
-                 }
-             }
-         }
-@@ -1733,6 +1809,8 @@ impl Shell {
+@@ -1734,6 +2022,8 @@
          let theme = cosmic::theme::system_preference();
  
          let tiling_exceptions = layout::TilingExceptions::new(config.tiling_exceptions.iter());
@@ -388,7 +901,7 @@ index be53df4..19592b0 100644
  
          Shell {
              workspaces: Workspaces::new(config, theme.clone()),
-@@ -1756,6 +1834,7 @@ impl Shell {
+@@ -1757,6 +2047,7 @@
              appearance_conf: config.cosmic_conf.appearance_settings,
              zoom_state: None,
              tiling_exceptions,
@@ -396,7 +909,7 @@ index be53df4..19592b0 100644
              pending_focus_overrides: Vec::new(),
  
              #[cfg(feature = "debug")]
-@@ -3042,16 +3121,68 @@ impl Shell {
+@@ -3043,16 +3334,69 @@
                  Some((handle, parent_output, anchor))
              });
  
@@ -450,12 +963,13 @@ index be53df4..19592b0 100644
 +                                }
 +                            }
 +                            layout::WorkspaceTarget::Index(ws_num) => {
-+                                // Ensure dynamic workspaces exist up to 1-based `ws_num` (capped at 10).
-+                                let target_idx = ws_num.saturating_sub(1).min(9);
++                                // Create only the assigned 1-based sparse slot (1..=10) on demand
++                                // without spawning empty filler workspaces before it.
++                                let slot = ws_num.clamp(1, 10) as u8;
 +                                let mut ws_guard = workspace_state.update();
-+                                let handle = self.workspaces.ensure_workspace_at(
++                                let handle = self.workspaces.ensure_workspace_slot(
 +                                    &target_output,
-+                                    target_idx,
++                                    slot,
 +                                    &mut ws_guard,
 +                                );
 +                                drop(ws_guard);
@@ -475,7 +989,7 @@ index be53df4..19592b0 100644
  
          // this is beyond stupid, just to make the borrow checker happy
          let workspace = if let Some(handle) = workspace_handle.filter(|handle| {
-@@ -3070,6 +3201,20 @@ impl Shell {
+@@ -3071,6 +3415,20 @@
              output = workspace.output.clone();
          }
  
@@ -496,18 +1010,111 @@ index be53df4..19592b0 100644
          let active_handle = self.active_space(&output).unwrap().handle;
          let modal_anchor = parent_geometry.map(|geometry| geometry.to_local(&output));
          let workspace = if let Some(handle) = workspace_handle.filter(|handle| {
-@@ -5284,6 +5429,14 @@ impl Shell {
+@@ -3343,7 +3701,8 @@
+             return Ok(None);
+         }
+ 
+-        if &from_output == to_output
++        if !self.workspaces.sparse_slots
++            && &from_output == to_output
+             && to_idx.checked_sub(1).is_some_and(|idx| idx == from_idx)
+             && to_idx == self.workspaces.len(to_output) - 1
+             && self
+@@ -5285,6 +5644,54 @@
          self.tiling_exceptions = layout::TilingExceptions::new(exceptions);
      }
  
++    pub fn activate_workspace_key(
++        &mut self,
++        output: &Output,
++        key_num: u8,
++        workspace_delta: WorkspaceDelta,
++        workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
++    ) -> Result<Point<i32, Global>, InvalidWorkspaceIndex> {
++        let slot = layout::sparse_slot_for_key(key_num);
++        let idx = if self.workspaces.sparse_slots {
++            self.workspaces
++                .ensure_workspace_slot_idx(output, slot, workspace_state)
++                .ok_or(InvalidWorkspaceIndex)?
++        } else {
++            (slot - 1) as usize
++        };
++        self.activate(output, idx, workspace_delta, workspace_state)
++    }
++
++    pub fn move_current_to_workspace_key(
++        &mut self,
++        seat: &Seat<State>,
++        to_output: &Output,
++        key_num: u8,
++        follow: bool,
++        direction: Option<Direction>,
++        workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
++        evlh: &LoopHandle<'static, State>,
++    ) -> Result<Option<(KeyboardFocusTarget, Point<i32, Global>)>, InvalidWorkspaceIndex> {
++        let slot = layout::sparse_slot_for_key(key_num);
++        let idx = if self.workspaces.sparse_slots {
++            self.workspaces
++                .ensure_workspace_slot_idx(to_output, slot, workspace_state)
++                .ok_or(InvalidWorkspaceIndex)?
++        } else {
++            (slot - 1) as usize
++        };
++        self.move_current(seat, (to_output, Some(idx)), follow, direction, workspace_state, evlh)
++    }
++
 +    pub fn update_workspace_assignments<'a, I>(&mut self, assignments: I)
 +    where
 +        I: Iterator<Item = &'a WorkspaceAssignmentRule>,
 +    {
 +        self.workspace_assignments = layout::WorkspaceAssignments::new(assignments);
-+        self.workspaces.preserve_empty_gaps = !self.workspace_assignments.is_empty();
++        self.workspaces
++            .set_sparse_slots(!self.workspace_assignments.is_empty());
 +    }
 +
      pub fn take_presentation_feedback(
          &self,
          output: &Output,
+diff -Nru base/src/shell/workspace.rs stage6/src/shell/workspace.rs
+--- a/src/shell/workspace.rs	2027-01-01 15:49:27.115591600 +0530
++++ b/src/shell/workspace.rs	2027-01-01 15:51:13.383268783 +0530
+@@ -111,6 +111,8 @@
+     pub pinned: bool,
+     pub id: Option<String>,
+     pub name: Option<String>,
++    /// Optional 1-based sparse logical workspace slot (i3/Sway/Hyprland model).
++    pub slot: Option<u8>,
+ 
+     pub handle: WorkspaceHandle,
+     pub focus_stack: FocusStacks,
+@@ -402,6 +404,7 @@
+             pinned: false,
+             id: None,
+             name: None,
++            slot: None,
+             handle,
+             focus_stack: FocusStacks::default(),
+             image_copy: ImageCopySessions::default(),
+@@ -436,6 +439,7 @@
+             pinned: true,
+             id: pinned.id.clone(),
+             name: pinned.name.clone(),
++            slot: None,
+             handle,
+             focus_stack: FocusStacks::default(),
+             image_copy: ImageCopySessions::default(),
+@@ -452,6 +456,14 @@
+         }
+     }
+ 
++    /// Stable 0-based logical slot index (for per-workspace settings such as tiling mode).
++    pub fn logical_slot_index(&self, fallback_idx: usize) -> usize {
++        self.slot
++            .and_then(|s| s.checked_sub(1))
++            .map(usize::from)
++            .unwrap_or(fallback_idx)
++    }
++
+     pub fn to_pinned(&self) -> Option<PinnedWorkspace> {
+         let output = self.explicit_output().clone();
+         if self.pinned {

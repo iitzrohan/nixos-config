@@ -443,5 +443,19 @@ in
         rules = mkUserGitRules username gitCfg;
       }) activeUserGit;
     })
+
+    # --- 6. Google Cloud CLI (`gcloud`, `gsutil`, `bq`) ---
+    (lib.mkIf cfg.gcloud.enable {
+      environment.systemPackages = [
+        (
+          if cfg.gcloud.components == [ ] then
+            pkgs.google-cloud-sdk
+          else
+            pkgs.google-cloud-sdk.withExtraComponents (
+              map (c: pkgs.google-cloud-sdk.components.${c}) cfg.gcloud.components
+            )
+        )
+      ];
+    })
   ];
 }

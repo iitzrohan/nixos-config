@@ -347,6 +347,32 @@ in
         default = devDefault;
         description = "Install GnuPG (`gpg`) and `gpg-agent` with GCR4/Wayland `pinentry-gnome3` (zero Qt, zero GTK2).";
       };
+
+      gcloud = {
+        enable = mkEnableOption "Google Cloud CLI (`gcloud`, `gsutil`, `bq`)";
+
+        components = mkOption {
+          type = types.listOf types.str;
+          default = [ ];
+          description = "Optional extra `google-cloud-sdk.components` names (e.g. `gke-gcloud-auth-plugin`, `cloud-sql-proxy`, `kubectl`).";
+        };
+      };
+    };
+
+    social = {
+      enable = mkEnableOption "Social & messaging clients (native Wayland Vesktop for Discord + official Flathub Telegram)";
+
+      discord.enable = mkOption {
+        type = types.bool;
+        default = config.my.social.enable;
+        description = "Install Vesktop (native ARM64/x86_64 Wayland Discord client with PipeWire screen-share audio, zero Qt).";
+      };
+
+      telegram.enable = mkOption {
+        type = types.bool;
+        default = config.my.social.enable;
+        description = "Install official Flathub Telegram Desktop (org.telegram.desktop, native ARM64/x86_64, keeps NixOS zero-Qt).";
+      };
     };
 
     userGit = mkOption {
