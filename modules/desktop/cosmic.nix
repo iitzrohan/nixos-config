@@ -289,7 +289,7 @@ let
   # Native COSMIC compositor window, workspace & trackpad defaults:
   # - Auto-tiling enabled per-workspace by default (`Super+Y` toggles any workspace freely)
   # - Vertical workspaces (native COSMIC default & aligns seamlessly with future scrollable tiling)
-  # - MacBook trackpad defaults (natural scroll, Clickfinger, tap-to-click/drag, palm rejection)
+  # - MacBook trackpad defaults (natural scroll, Clickfinger, tap-to-click without accidental tap-drag, palm rejection)
   # - macOS-style edge snap (16px) for floating windows, click-to-focus, 3s fullscreen cursor hide
   compSeedRules = mkSeedRules "%h/.config/cosmic/com.system76.CosmicComp/v1" {
     autotile = "true";
@@ -322,7 +322,7 @@ let
           tap_config: Some((
               enabled: true,
               button_map: Some(LeftRightMiddle),
-              drag: true,
+              drag: false,
               drag_lock: false,
           )),
       )'';
