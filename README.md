@@ -14,18 +14,21 @@ No Home Manager, no external flake bloat, full Bazzite-style ergonomics (`ujust`
 ## Highlights
 
 - **Native Pure-Rust COSMIC Desktop (`my.desktop.cosmic`):**
-  - **Compositor (`cosmic-comp` 1.12 + 6 surgical patches, auto-gated `< 1.13.0`):**
+  - **Compositor (`cosmic-comp` 1.12 + 7 surgical patches, auto-gated `< 1.13.0`):**
     - Backports upstream PR `#3215` deferred `TilingBlocker` attachment on `ack_configure` and fixes the 500 ms `TilingBlocker` ↔ `wl_surface.frame` deadlock so newly-mapped tiled windows open instantaneously without blinking.
     - Adds native hardware DRM 3×3 `CTM` color temperature support (`com.system76.CosmicComp/v1/color_temperature`) for zero-overhead True Tone & Night Light on Apple Silicon and standard KMS displays.
-    - Adds native compositor 3- & 4-finger touchpad gestures (3-finger ↑/↓ 1:1 workspace glide with 6px direction-lock deadzone and liftoff-wobble-proof macOS/Niri thresholds, 3-finger ←/→ focus window, 4-finger ↑ Mission Control overview / ↓ Launcher & close overview / ←/→ Window Switcher) and keeps directional focus strictly within the current workspace (no accidental workspace spillover).
+    - Adds native compositor 3- & 4-finger touchpad gestures (3-finger ↑/↓ 1:1 workspace glide with 6px direction-lock deadzone and liftoff-wobble-proof macOS/Niri thresholds, 3-finger ←/→ 1:1 scrollable strip glide in Scrolling mode or window focus in Grid mode, 4-finger ↑ Mission Control overview / ↓ Launcher & close overview / ←/→ Window Switcher) and keeps directional focus strictly within the current workspace (no accidental workspace spillover).
     - Adds native **per-app workspace assignment** (`0006-workspace-assignment.patch`, live-reloaded from `com.system76.CosmicSettings.WindowRules/v1/workspace_assignment`) with dynamic slot creation, leading empty-slot preservation, automatic cleanup of trailing empty workspaces when closed, configurable `follow_focus`, and explicit pass-through rules (PiP, Steam toasts/popups).
+    - Adds native **per-workspace Scrollable Tiling & Global Scratchpad** (`0007-scrollable-tiling.patch`, plus native UI controls in `cosmic-applets` and `cosmic-settings`): Niri-style horizontal scrolling strip powered by COSMIC's built-in `Spring` physics & `RubberBand` overscroll, centered `1/2` first-column default, 3-preset `Super + R` cycling (`1/3 → 1/2 → 2/3`), `Super + F` column maximize/restore (preserved seamlessly across fullscreen, minimize, and cross-workspace moves), `Super + -/=` width ±10%, `Super + Shift + -/=` vertical row height ±10%, mouse-edge column/row resize, `Super + E` center column, `Super + [/]` consume/expel vertical column stacking, `Super + Shift + Y` live Grid ↔ Scrolling switching, and a global i3/Sway-style round-robin Scratchpad (`Super + Z` / `Super + Shift + Z`).
   - **Native Pure-Rust Applets (`pkgs/cosmic-applet-aurora`):**
     - **`cosmic-applet-sysmon` (Top-Left):** Borderless native COSMIC telemetry strip (default `Graphs` style, `Monospace` zero-jitter numerals, CPU sparkline + Temp + Power + RAM + `↓/↑` Net) with a frosted 5-tab popover (**CPU** with hybrid P-core / E-core cluster clocks & per-core bars + un-truncated Top 5 CPU processes, **Mem** with `/proc/meminfo` App/Kernel/Cache segmented bar + ZRAM + Top 5 RAM processes, **Power** with system/AC/3.8V-rail watts + 8-sensor Apple M5 thermal grid + Fan RPM bar + Battery Health, **Net** with dual ↓/↑ chart + local/Tailscale IP + Wi-Fi dBm + session totals/peaks, **Disk** with dual R/W chart + NVMe temp + deduplicated volume bars) and a **`⚙`** Bar Setup gear toggle (style, `Minimal/Balanced/Full` presets, idle refresh cadence `2s/3s/5s`). Uses a minimal 2-file SMC bar summary when closed.
     - **`cosmic-applet-aurora` (Top-Right Control Center) & `aurora-lid-guard`:** Frosted macOS Sequoia-style cards for **System** (Auto-Brightness + lux, True Tone + room Kelvin, hardware CTM Night Light + warmth slider, **ProMotion / Refresh Rate** `120 Hz VRR` / `120 Hz` / `60 Hz`, 80%/100% Battery Charge Limit, 3-mode Lid & Sleep Guard powered by pure-Rust `aurora-lid-guard` holding both session `org.freedesktop.ScreenSaver` + system `logind` inhibitors with warm amber top-bar Keep Awake indicator at `0.0 cs/s` idle, Boot macOS Next) and **Connect** (Tailscale + IP, AirPlay Receiver, Syncthing + UI, LAN Mouse, RustDesk incoming toggle + GUI, LocalSend, Valent, Android Mirror, Bitwarden + SSH Agent). Includes an event-driven PipeWire privacy monitor (`pw-dump -m`, `0.0 cs/s` idle).
-    - **`cosmic-applet-clipboard` (Top-Right First-Class Clipboard History):** Event-driven (`wl-paste --watch`, `0.0 cs/s` idle) frosted Obsidian clipboard overlay (`⌘ + Shift + V` / `Super + V`) and top-bar popover supporting **native images & screenshots** (lossless PNG + pre-scaled Retina thumbnails, SHA-256 deduplication, bounded auto-GC, 1-click View in COSMIC Viewer & Save to `~/Pictures/Clipboard`), smart **Links** (domain chip + Open), **Colors** (live color swatch), **Files** (`text/uri-list`), **Text/Code**, category filters (`All · Text · Images · Links · Pinned`), header **Pause / Incognito** mode (amber bar indicator), `Alt+1..9` quick-pick, full keyboard navigation, `0600` local persistence, and `wl-clipboard 2.3` `CLIPBOARD_STATE=sensitive` + Bitwarden exclusion.
+    - **`cosmic-applet-clipboard` (Top-Right First-Class Clipboard History):** Event-driven (`wl-paste --watch`, `0.0 cs/s` idle) frosted Obsidian clipboard overlay (`Super + V`) and top-bar popover supporting **native images & screenshots** (lossless PNG + pre-scaled Retina thumbnails, SHA-256 deduplication, bounded auto-GC, 1-click View in COSMIC Viewer & Save to `~/Pictures/Clipboard`), smart **Links** (domain chip + Open), **Colors** (live color swatch), **Files** (`text/uri-list`), **Text/Code**, category filters (`All · Text · Images · Links · Pinned`), header **Pause / Incognito** mode (amber bar indicator), `Alt+1..9` quick-pick, full keyboard navigation, `0600` local persistence, and `wl-clipboard 2.3` `CLIPBOARD_STATE=sensitive` + Bitwarden exclusion.
     - **`cosmic-applet-battery` (Top-Right macOS Battery):** Native GPU-Canvas macOS Sequoia-style battery capsule with bold percentage numerals rendered **inside** the battery body (proportional fill, green + lightning bolt when charging, amber in Power Saver mode, coral red at `≤ 20%`, scaling across `XS`–`XL` and Dark/Light themes) plus a frosted popover with live ETA, Watts, health/cycles, Power Mode pills, and Display/Keyboard Brightness sliders. Driven by a zero-fork background badge watcher (`0.0 cs/s` main thread, zero idle GPU redraws).
-  - **Native Wayland macOS Command Shortcuts (`modules/desktop/macos-keys.nix`):** Shared `xremap` (`cosmic` / `niri` native backend, `0.0 cs/s` idle, priority-70 `uaccess` keyboard ACL) providing authentic macOS `⌘ + C/V/X/Z/A/S/D/F/W/T/R/L/N/P` and `Option` word editing across GUI apps, native `Ctrl+C` (`SIGINT`) preservation in `cosmic-term` and Zed's integrated terminal (`keymap.json`), and conflict-free WM/Clipboard ergonomics (`⌘ + Shift + V` Clipboard, `Option + WASD` window focus/move, `⌘ + Ctrl + F` fullscreen).
-  - **COSMIC Files, OSD & Native Portals:**
+  - **Pure Native Linux + Niri + COSMIC Keybinding Grammar (Zero Remappers):** Zero `xremap`, zero `uinput`, zero modifier split-brain — `Ctrl` stays 100% native inside apps & terminals (`Ctrl+C/V/X/Z/W/T/F/L/S`), while `Super (⌘)` cleanly owns the Window Manager, Scrollable Strip, Scratchpad, Clipboard, Workspaces, Monitors, and Screenshots across both COSMIC and Niri. Includes macOS-style `cursor_hide.while_typing: true` paired with Aurora's smart `libinput` typing guard.
+  - **COSMIC Applets, Settings, Files, OSD & Native Portals:**
+    - `cosmic-applets` (`0001-app-list-fix-duplicate-drag-icon.patch`, `0002-tiling-applet-scrolling-mode.patch`): Fixes duplicate dock drag icons and adds per-workspace `Floating | Grid | Scrolling` controls + live shortcut hints to COSMIC's native Tiling applet.
+    - `cosmic-settings` (`0001-window-management-scrolling-tiling.patch`): Adds native **Tiling** settings (`Default tiling layout`, `Default column width`, `Center focused column`, `Always center single column`) under **Desktop → Window Management** with 2-way live sync.
     - `cosmic-files` (`0001-context-actions-submenu.patch`): Native `Share ▸` right-click submenu (**LocalSend** files & folders, **Taildrop** files + auto-zipped folders, **Valent** files) alongside `Open in Zed` and `Open in Antigravity` (`Shift+Right-Click` / `Ctrl+Shift+C` for native `Copy path`).
     - `cosmic-osd` (`0001-polkit-dialog-pam-messages-and-prompt-gating.patch`): Renders live PAM Touch ID prompts and gates password submission until PAM asks (`timeout=8 max-tries=2` fast handoff).
     - Native **`xdg-desktop-portal-cosmic` priority** (`/etc/xdg/xdg-desktop-portal/cosmic-portals.conf`) overrides Flatpak's generic `portals.conf` so Zed, Chrome, Firefox, Antigravity, and Flatpak apps all open COSMIC's native pure-Rust File Chooser.
@@ -63,9 +66,11 @@ nixos-config/
 ├── pkgs/
 │   └── cosmic-applet-aurora/      # Pure-Rust libcosmic applet suite (SysMon, Control Center, Clipboard, macOS Battery)
 ├── patches/
-│   ├── cosmic-comp/               # PR #3215 blocker fix, frame unblock, hardware DRM CTM, gestures, strict focus & workspace assignment
+│   ├── cosmic-applets/            # Dock duplicate-icon fix + native Floating/Grid/Scrolling Tiling applet controls
+│   ├── cosmic-comp/               # PR #3215 blocker fix, frame unblock, DRM CTM, gestures, workspace assignment & Scrollable Tiling + Scratchpad
 │   ├── cosmic-files/              # Declarative `submenu` (Share >) support for context_actions
-│   └── cosmic-osd/                # Polkit PAM prompt gating + live Touch ID message rendering (#172)
+│   ├── cosmic-osd/                # Polkit PAM prompt gating + live Touch ID message rendering (#172)
+│   └── cosmic-settings/           # Native Window Management -> Tiling controls for Scrollable Tiling
 ├── modules/
 │   ├── options.nix                # Central `my.*` option declarations
 │   ├── core/
@@ -78,7 +83,6 @@ nixos-config/
 │   │   ├── cosmic.nix             # Native COSMIC 1.12, notch panel, dock, theme, dconf, portals, WindowRules, Share >
 │   │   ├── niri-noctalia.nix      # Alternative self-contained Niri (26.04+/26.12-ready) + Noctalia v5 desktop
 │   │   ├── noctalia-config.nix    # Composable Noctalia TOML generator
-│   │   ├── macos-keys.nix         # Shared native Wayland xremap (cosmic/niri) macOS Cmd shortcuts + uaccess rules
 │   │   └── switch-cleanup.nix     # Zero-trace user profile cleanup when switching COSMIC <-> Niri+Noctalia
 │   └── profiles/
 │       ├── chrome.nix             # Official Google Chrome (Wayland HiDPI, VA-API decode+encode, caBLE, managed policies)
@@ -111,11 +115,10 @@ Every host declares only the features it wants inside `hosts/<name>/default.nix`
 | `my.hardware.powerKey` | `"lock" \| "suspend" \| "poweroff" \| "ignore"` | Short power-button action (defaults to `"lock"` on laptops, `"poweroff"` on desktops) |
 | `my.hardware.lidSwitch` | `"suspend" \| "ignore" \| "lock" \| "poweroff"` | Default lid-close action on battery (runtime-overridable in Control Center) |
 | `my.timezone.auto` | `bool` (`true`) | Automatic timezone via `geoclue2` + `systemd-timedated` |
-| `my.desktop.cosmic.enable` | `bool` (`false`) | Native pure-Rust COSMIC 1.12, `cosmic-greeter` Touch ID, `adw-gtk3-dark`, portals, patches & applets |
+| `my.desktop.cosmic.enable` | `bool` (`false`) | Native pure-Rust COSMIC 1.12, `cosmic-greeter` Touch ID, `adw-gtk3-dark`, portals, Scrollable Tiling & applets |
 | `my.desktop.cosmic.notchPanel` | `bool` (`false`) | Notch-split top panel (empty center for MacBook camera notch; clock on right wing) |
-| `my.desktop.cosmic.macosKeys` | `bool` (`false`) | Native COSMIC `xremap` macOS `⌘` shortcuts + zero-caveat terminal/Zed keymaps + `⌘+Shift+V` clipboard |
 | `my.desktop.cosmic.workspaceAssignments` | `[submodule]` (`[]`) | Declarative per-app workspace rules (`appid`, `title`, `workspace`, `workspaceName`, `followFocus`, `enabled`) |
-| `my.desktop.niriNoctalia.enable` / `.macosKeys` | `bool` (`false`) | Alternative Niri + Noctalia v5 desktop with full `xremap-niri` macOS parity (mutually exclusive with `cosmic`) |
+| `my.desktop.niriNoctalia.enable` | `bool` (`false`) | Alternative Niri + Noctalia v5 desktop (mutually exclusive with `cosmic`) |
 | `my.ambientDisplay.enable` | `bool` (`false`) | Zero-fork Apple Silicon True Tone (hardware DRM `CTM`; brightness handled by `aurora-display-light`) |
 | `my.browsers.default` | `"firefox" \| "chrome"` (`"firefox"`) | Default web browser across XDG MIME handlers (`xdg-open`, COSMIC & Niri `mimeapps.list`) |
 | `my.browsers.chrome.enable` | `bool` (`false`) | Official Google Chrome (native Wayland HiDPI, VA-API decode+encode, 2-finger swipe, caBLE passkeys) |
@@ -192,30 +195,39 @@ Global **`ujust`** runs from **any directory** (backed cleanly by `~/.config/jus
 
 ## Keybindings & Touchpad Gestures (COSMIC)
 
-Cohesive zero-conflict map pairing native COSMIC defaults with macOS ergonomics, `WASD`/`HJKL`/Arrows, and `<` / `>`:
+Unified pure-Linux + Niri + COSMIC shortcut grammar — `Ctrl` is 100% native inside apps & terminals (`Ctrl+C/V/X/Z/W/T/F/L/S`), while `Super (⌘)` owns the Window Manager, Scrollable Strip, Scratchpad, Workspaces, Monitors & OS:
 
 | Input | Action |
 | :--- | :--- |
 | Tap `Super` / `Super + Shift + Space` / `F4` | COSMIC Launcher (Spotlight) |
 | `Super + Space` | App Library |
 | ``Super + ` `` / `F3` | Workspaces Overview (Mission Control) |
-| `Super + Return` / `Super + T` | COSMIC Terminal |
+| `Super + Return` | COSMIC Terminal |
 | `Super + V` | Clipboard History Overlay |
 | `Super + Q` | Close Window |
-| `Super + F` / `Super + Shift + F` | Maximize / Fullscreen |
-| `Super + M` / `Super + G` / `Super + Y` | Minimize / Toggle Float / Toggle Workspace Tiling |
-| `Super + C` / `Super + P` | Stack Windows / Pin (Sticky) Window |
-| `Super + WASD` / `HJKL` / `Arrows` | Focus window strictly within current workspace |
-| `Super + Shift + WASD` / `HJKL` / `Arrows` | Move window within workspace |
+| `Super + F` / `Super + Shift + F` | Maximize Column (`1.0` toggle) / True Fullscreen |
+| `Super + R` / `Super + Shift + R` | Cycle Column Width (`1/3 → 1/2 → 2/3`) / Interactive Resize Mode |
+| `Super + -` / `=` | Shrink / Grow Column Width (±10%) |
+| `Super + Shift + -` / `=` | Shrink / Grow Stacked Row Height (±10%) |
+| `Super + E` | Center Focused Column in Viewport |
+| `Super + [` / `]` | Consume / Expel Window into Left / Right Vertical Column |
+| `Super + Y` / `Super + Shift + Y` | Toggle Workspace Tiling / Switch Current Workspace `Grid ↔ Scrolling` |
+| `Super + Z` / `Super + Shift + Z` | Toggle / Cycle Global Scratchpad / Stash or Release Focused Window |
+| `Super + M` / `Super + G` | Minimize / Toggle Window Floating |
+| `Super + C` / `Super + P` | Stack Windows (Tabs) / Pin (Sticky) Window |
+| `Super + WASD` / `HJKL` / `Arrows` | Focus column / window strictly within current workspace |
+| `Super + Shift + WASD` / `HJKL` / `Arrows` | Move column / window within workspace |
 | `Super + Tab` / `Super + Shift + Tab` | Cycle Next / Previous Workspace (loops cleanly) |
 | `Super + ,` (`<`) / `Super + .` (`>`) | Previous / Next Workspace (`Shift` moves window, `Alt` sends silently) |
+| `Super + Ctrl + W` / `S` | Previous / Next Workspace (`Shift` moves window) |
 | `Super + 1..9` / `0` | Switch to Workspace `1..9` / Last (`Ctrl` moves window, `Alt` sends silently) |
-| `Super + Alt + WASD` / `Arrows` | Focus adjacent monitor (`Super + Ctrl + Alt` migrates workspace) |
+| `Super + Alt + WASD` / `Arrows` | Focus adjacent monitor (`Shift+Alt` moves window, `Ctrl+Alt` migrates workspace) |
+| `Super + Alt + -` / `=` | Screen Accessibility Zoom Out / In |
 | `Super + Shift + 3` | Instant fullscreen screenshot → `~/Pictures/Screenshots` + copied to clipboard |
-| `Super + Shift + 4` / `5` / `S` | Interactive COSMIC screenshot (region / window / screen) |
+| `Super + Shift + 4` / `5` | Interactive COSMIC screenshot (region / window / screen) |
 | `Super + Shift + 6` | Screen Recorder (`kooha`) |
 | `Super + Ctrl + Q` / `Super + Escape` | Lock Screen (Touch ID unlock) |
 | **3-Finger Swipe ↑ / ↓** | 1:1 Workspace Switch |
-| **3-Finger Swipe ← / →** | Focus Left / Right Window |
+| **3-Finger Swipe ← / →** | 1:1 Scrollable Strip Glide (Scrolling mode) / Focus Window (Grid mode) |
 | **4-Finger Swipe ↑ / ↓** | Open Mission Control Overview / Close Overview or Open Launcher |
 | **4-Finger Swipe ← / →** | Window Switcher (`Alt + Tab`) |

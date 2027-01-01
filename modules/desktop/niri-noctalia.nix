@@ -613,40 +613,6 @@ let
     '';
   };
 
-  # Niri binds overlay when `my.desktop.niriNoctalia.macosKeys = true`:
-  # Mirrors our COSMIC macOS layout identically (`Super+Shift+V` Clipboard, `Option+WASD`
-  # focus/move, `Option+F` Maximize, `Option+Shift+F` / `Super+Ctrl+F` Fullscreen,
-  # `Super+Ctrl+Q` Lock) while `xremap-niri` delivers Cmd+C/V/X/Z/A/S/W/T/F in apps.
-  niriMacosKeysKdl = pkgs.writeText "niri-macos-keys.kdl" ''
-    binds {
-        Mod+Grave repeat=false { toggle-overview; }
-        Mod+Shift+V hotkey-overlay-title="Clipboard History (Noctalia)" { spawn "noctalia" "msg" "panel-toggle" "clipboard"; }
-        Mod+Ctrl+Q hotkey-overlay-title="Lock Screen (Noctalia)" { spawn "noctalia" "msg" "session" "lock"; }
-        Mod+Ctrl+F { fullscreen-window; }
-
-        Alt+W { focus-window-up; }
-        Alt+A { focus-column-left; }
-        Alt+S { focus-window-down; }
-        Alt+D { focus-column-right; }
-        Alt+Shift+W { move-window-up; }
-        Alt+Shift+A { move-column-left; }
-        Alt+Shift+S { move-window-down; }
-        Alt+Shift+D { move-column-right; }
-
-        Alt+F { maximize-column; }
-        Alt+Shift+F { fullscreen-window; }
-        Alt+C { center-column; }
-        Alt+G { toggle-window-floating; }
-        Alt+T { toggle-column-tabbed-display; }
-        Alt+R { switch-preset-column-width; }
-
-        Mod+Comma { focus-workspace-up; }
-        Mod+Period { focus-workspace-down; }
-        Mod+Shift+Comma { move-column-to-workspace-up; }
-        Mod+Shift+Period { move-column-to-workspace-down; }
-    }
-  '';
-
   mpvConfig = pkgs.writeText "mpv.conf" (
     if config.my.isAurora then
       ''
@@ -855,15 +821,10 @@ in
         "L+ %h/.local/share/applications/cups.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
         "L+ %h/.local/share/applications/Helix.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
         "L+ %h/.local/share/applications/btop.desktop - - - - ${../../dotfiles/xdg/hidden.desktop}"
+        "r %h/.config/niri/macos-keys.kdl - - - -"
       ]
       ++ lib.optional (cfg.hostNiriConfig != null)
-        "L+ %h/.config/niri/host.kdl - - - - ${cfg.hostNiriConfig}"
-      ++ (
-        if cfg.macosKeys then
-          [ "L+ %h/.config/niri/macos-keys.kdl - - - - ${niriMacosKeysKdl}" ]
-        else
-          [ "r %h/.config/niri/macos-keys.kdl - - - -" ]
-      );
+        "L+ %h/.config/niri/host.kdl - - - - ${cfg.hostNiriConfig}";
       }
     );
   };

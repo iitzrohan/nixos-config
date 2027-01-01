@@ -123,13 +123,11 @@ fn apply_batch(
         let Some(id) = obj.get("id").and_then(Value::as_u64) else {
             continue;
         };
-        let info = obj.get("info");
-        if info.is_none() || info.is_some_and(Value::is_null) {
+        let Some(info) = obj.get("info").filter(|v| !v.is_null()) else {
             nodes.remove(&id);
             links.remove(&id);
             continue;
-        }
-        let info = info.unwrap();
+        };
         let obj_type = obj.get("type").and_then(Value::as_str).unwrap_or("");
 
         if obj_type == "PipeWire:Interface:Node" || (obj_type.is_empty() && nodes.contains_key(&id))

@@ -144,12 +144,6 @@ in
         default = null;
         description = "Optional per-host Niri KDL snippet symlinked to ~/.config/niri/host.kdl.";
       };
-
-      macosKeys = mkOption {
-        type = types.bool;
-        default = false;
-        description = "Enable native Niri Wayland macOS Command (Super) shortcuts via xremap (app-aware for COSMIC Terminal & Zed; moves colliding WM shortcuts cleanly to Option/Alt & Super+Shift+V).";
-      };
     };
 
     desktop.cosmic = {
@@ -159,12 +153,6 @@ in
         type = types.bool;
         default = false;
         description = "Seed a notch-aware COSMIC top panel (empty center applet zone so widgets split cleanly around a display notch).";
-      };
-
-      macosKeys = mkOption {
-        type = types.bool;
-        default = false;
-        description = "Enable native COSMIC Wayland macOS Command (Super) shortcuts via xremap (app-aware for COSMIC Terminal & Zed; moves colliding WM shortcuts cleanly to Option/Alt & Super+Shift+V).";
       };
 
       workspaceAssignments = mkOption {

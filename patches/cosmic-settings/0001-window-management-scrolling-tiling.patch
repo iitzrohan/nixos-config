@@ -1,0 +1,326 @@
+diff -ruN a/cosmic-settings/src/pages/desktop/window_management.rs b/cosmic-settings/src/pages/desktop/window_management.rs
+--- a/cosmic-settings/src/pages/desktop/window_management.rs	2026-12-31 19:05:57.026315925 +0530
++++ b/cosmic-settings/src/pages/desktop/window_management.rs	2026-12-31 19:08:40.953404925 +0530
+@@ -9,9 +9,61 @@
+ use cosmic_config::{ConfigGet, ConfigSet};
+ use cosmic_settings_config::{Action, Binding, Shortcuts, shortcuts};
+ use cosmic_settings_page::{self as page, Section, section};
++use serde::{Deserialize, Serialize};
+ use slotmap::SlotMap;
+ use tracing::error;
+ 
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++pub enum TilingMode {
++    #[default]
++    Grid,
++    Scrolling,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++pub enum CenterFocusedColumn {
++    Never,
++    #[default]
++    OnOverflow,
++    Always,
++}
++
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++#[serde(default)]
++pub struct ScrollingConfig {
++    pub default_column_width: f32,
++    pub preset_column_widths: Vec<f32>,
++    pub center_focused_column: CenterFocusedColumn,
++    pub always_center_single_column: bool,
++}
++
++impl Default for ScrollingConfig {
++    fn default() -> Self {
++        Self {
++            default_column_width: 0.5,
++            preset_column_widths: vec![1.0 / 3.0, 0.5, 2.0 / 3.0],
++            center_focused_column: CenterFocusedColumn::OnOverflow,
++            always_center_single_column: true,
++        }
++    }
++}
++
++const COLUMN_WIDTH_PRESETS: [f32; 4] = [1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0];
++
++fn column_width_index(width: f32) -> usize {
++    COLUMN_WIDTH_PRESETS
++        .iter()
++        .enumerate()
++        .min_by(|(_, a), (_, b)| {
++            (*a - width)
++                .abs()
++                .partial_cmp(&(*b - width).abs())
++                .unwrap_or(std::cmp::Ordering::Equal)
++        })
++        .map(|(i, _)| i)
++        .unwrap_or(1)
++}
++
+ #[derive(Clone, Debug)]
+ pub enum Message {
+     SuperKey(usize),
+@@ -26,12 +78,23 @@
+     SetEdgeSnapThreshold(u32),
+     Surface(surface::Action<crate::app::Message>),
+     SetDecorationPreference(DecorationPreference),
++    SetTilingMode(usize),
++    SetScrollingColumnWidth(usize),
++    SetScrollingCenterMode(usize),
++    SetScrollingCenterSingle(bool),
+ }
+ 
+ pub struct Page {
+     pub super_key_selections: Vec<String>,
+     pub super_key_active: Option<usize>,
++    pub tiling_mode_selections: Vec<String>,
++    pub tiling_mode_active: Option<usize>,
++    pub column_width_selections: Vec<String>,
++    pub column_width_active: Option<usize>,
++    pub center_focused_selections: Vec<String>,
++    pub center_focused_active: Option<usize>,
+     comp_config: cosmic_config::Config,
++    scrolling_config: ScrollingConfig,
+     focus_follows_cursor: bool,
+     focus_follows_cursor_delay: u64,
+     focus_delay_text: String,
+@@ -97,6 +160,11 @@
+             })
+             .unwrap_or(DecorationPreference::ServerSide);
+ 
++        let tiling_mode = comp_config.get::<TilingMode>("tiling_mode").unwrap_or_default();
++        let scrolling_config = comp_config
++            .get::<ScrollingConfig>("scrolling_tiling")
++            .unwrap_or_default();
++
+         Page {
+             super_key_selections: vec![
+                 fl!("super-key", "launcher"),
+@@ -105,7 +173,33 @@
+                 fl!("super-key", "none"),
+             ],
+             super_key_active: super_key_active_config(),
++            tiling_mode_selections: vec![
++                fl!("tiling-layout", "mode-grid"),
++                fl!("tiling-layout", "mode-scrolling"),
++            ],
++            tiling_mode_active: Some(match tiling_mode {
++                TilingMode::Grid => 0,
++                TilingMode::Scrolling => 1,
++            }),
++            column_width_selections: vec![
++                fl!("tiling-layout", "width-third"),
++                fl!("tiling-layout", "width-half"),
++                fl!("tiling-layout", "width-two-thirds"),
++                fl!("tiling-layout", "width-full"),
++            ],
++            column_width_active: Some(column_width_index(scrolling_config.default_column_width)),
++            center_focused_selections: vec![
++                fl!("tiling-layout", "center-never"),
++                fl!("tiling-layout", "center-on-overflow"),
++                fl!("tiling-layout", "center-always"),
++            ],
++            center_focused_active: Some(match scrolling_config.center_focused_column {
++                CenterFocusedColumn::Never => 0,
++                CenterFocusedColumn::OnOverflow => 1,
++                CenterFocusedColumn::Always => 2,
++            }),
+             comp_config,
++            scrolling_config,
+             focus_follows_cursor,
+             focus_follows_cursor_delay,
+             focus_delay_text: format!("{focus_follows_cursor_delay}"),
+@@ -195,6 +289,25 @@
+                 if comp_config.active_hint != self.show_active_hint {
+                     self.show_active_hint = comp_config.active_hint;
+                 }
++                let tiling_mode = self
++                    .comp_config
++                    .get::<TilingMode>("tiling_mode")
++                    .unwrap_or_default();
++                self.tiling_mode_active = Some(match tiling_mode {
++                    TilingMode::Grid => 0,
++                    TilingMode::Scrolling => 1,
++                });
++                let scrolling = self
++                    .comp_config
++                    .get::<ScrollingConfig>("scrolling_tiling")
++                    .unwrap_or_default();
++                self.column_width_active = Some(column_width_index(scrolling.default_column_width));
++                self.center_focused_active = Some(match scrolling.center_focused_column {
++                    CenterFocusedColumn::Never => 0,
++                    CenterFocusedColumn::OnOverflow => 1,
++                    CenterFocusedColumn::Always => 2,
++                });
++                self.scrolling_config = scrolling;
+             }
+             Message::SetEdgeSnapThreshold(value) => {
+                 self.edge_snap_threshold = value;
+@@ -214,6 +327,53 @@
+                     tracing::error!(?err, "Failed to set config 'decoration_preference'");
+                 }
+             }
++            Message::SetTilingMode(idx) => {
++                let mode = if idx == 1 {
++                    TilingMode::Scrolling
++                } else {
++                    TilingMode::Grid
++                };
++                self.tiling_mode_active = Some(idx);
++                if let Err(err) = self.comp_config.set("tiling_mode", mode) {
++                    error!(?err, "Failed to set config 'tiling_mode'");
++                }
++            }
++            Message::SetScrollingColumnWidth(idx) => {
++                if let Some(&width) = COLUMN_WIDTH_PRESETS.get(idx) {
++                    self.column_width_active = Some(idx);
++                    self.scrolling_config.default_column_width = width;
++                    if let Err(err) = self
++                        .comp_config
++                        .set("scrolling_tiling", &self.scrolling_config)
++                    {
++                        error!(?err, "Failed to set config 'scrolling_tiling'");
++                    }
++                }
++            }
++            Message::SetScrollingCenterMode(idx) => {
++                let center = match idx {
++                    0 => CenterFocusedColumn::Never,
++                    2 => CenterFocusedColumn::Always,
++                    _ => CenterFocusedColumn::OnOverflow,
++                };
++                self.center_focused_active = Some(idx);
++                self.scrolling_config.center_focused_column = center;
++                if let Err(err) = self
++                    .comp_config
++                    .set("scrolling_tiling", &self.scrolling_config)
++                {
++                    error!(?err, "Failed to set config 'scrolling_tiling'");
++                }
++            }
++            Message::SetScrollingCenterSingle(enabled) => {
++                self.scrolling_config.always_center_single_column = enabled;
++                if let Err(err) = self
++                    .comp_config
++                    .set("scrolling_tiling", &self.scrolling_config)
++                {
++                    error!(?err, "Failed to set config 'scrolling_tiling'");
++                }
++            }
+         };
+         cosmic::iced::Task::none()
+     }
+@@ -227,6 +387,7 @@
+     ) -> Option<page::Content> {
+         Some(vec![
+             sections.insert(window_management()),
++            sections.insert(tiling_layout()),
+             sections.insert(window_controls()),
+             sections.insert(focus_navigation()),
+         ])
+@@ -299,6 +460,77 @@
+                 )
+                 .apply(Element::from)
+                 .map(crate::pages::Message::WindowManagement)
++        })
++}
++
++pub fn tiling_layout() -> Section<crate::pages::Message> {
++    crate::slab!(descriptions {
++        default_mode = fl!("tiling-layout", "default-mode");
++        column_width = fl!("tiling-layout", "column-width");
++        center_focused = fl!("tiling-layout", "center-focused");
++        center_single = fl!("tiling-layout", "center-single");
++    });
++
++    Section::default()
++        .title(fl!("tiling-layout"))
++        .descriptions(descriptions)
++        .view::<Page>(move |_binder, page, section| {
++            let descriptions = &section.descriptions;
++
++            settings::section()
++                .title(&section.title)
++                .add(settings::item::builder(&descriptions[default_mode]).control(
++                    widget::dropdown::popup_dropdown(
++                        &page.tiling_mode_selections,
++                        page.tiling_mode_active,
++                        Message::SetTilingMode,
++                        cosmic::iced::window::Id::RESERVED,
++                        Message::Surface,
++                        |a| {
++                            crate::app::Message::PageMessage(
++                                crate::pages::Message::WindowManagement(a),
++                            )
++                        },
++                    ),
++                ))
++                .add(settings::item::builder(&descriptions[column_width]).control(
++                    widget::dropdown::popup_dropdown(
++                        &page.column_width_selections,
++                        page.column_width_active,
++                        Message::SetScrollingColumnWidth,
++                        cosmic::iced::window::Id::RESERVED,
++                        Message::Surface,
++                        |a| {
++                            crate::app::Message::PageMessage(
++                                crate::pages::Message::WindowManagement(a),
++                            )
++                        },
++                    ),
++                ))
++                .add(
++                    settings::item::builder(&descriptions[center_focused]).control(
++                        widget::dropdown::popup_dropdown(
++                            &page.center_focused_selections,
++                            page.center_focused_active,
++                            Message::SetScrollingCenterMode,
++                            cosmic::iced::window::Id::RESERVED,
++                            Message::Surface,
++                            |a| {
++                                crate::app::Message::PageMessage(
++                                    crate::pages::Message::WindowManagement(a),
++                                )
++                            },
++                        ),
++                    ),
++                )
++                .add(
++                    settings::item::builder(&descriptions[center_single]).toggler(
++                        page.scrolling_config.always_center_single_column,
++                        Message::SetScrollingCenterSingle,
++                    ),
++                )
++                .apply(Element::from)
++                .map(crate::pages::Message::WindowManagement)
+         })
+ }
+ 
+diff -ruN a/i18n/en/cosmic_settings.ftl b/i18n/en/cosmic_settings.ftl
+--- a/i18n/en/cosmic_settings.ftl	2026-12-31 19:05:57.029095678 +0530
++++ b/i18n/en/cosmic_settings.ftl	2026-12-31 19:08:10.062544108 +0530
+@@ -542,6 +542,21 @@
+ 
+ edge-gravity = Floating windows gravitate to nearby edges
+ 
++tiling-layout = Tiling
++    .default-mode = Default tiling layout
++    .mode-grid = Grid
++    .mode-scrolling = Scrolling
++    .column-width = Default column width
++    .width-third = 1/3 of screen
++    .width-half = 1/2 of screen
++    .width-two-thirds = 2/3 of screen
++    .width-full = Full width
++    .center-focused = Center focused column
++    .center-never = Never
++    .center-on-overflow = On overflow
++    .center-always = Always
++    .center-single = Always center single column
++
+ window-controls = Window controls
+     .maximize = Show maximize button
+     .minimize = Show minimize button

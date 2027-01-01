@@ -1,0 +1,4348 @@
+diff --git a/src/config/mod.rs b/src/config/mod.rs
+--- a/src/config/mod.rs	2026-12-31 18:55:37.421628405 +0530
++++ b/src/config/mod.rs	2026-12-31 19:04:28.587581654 +0530
+@@ -2,7 +2,10 @@
+ 
+ use crate::{
+     input::InputBackendId,
+-    shell::Shell,
++    shell::{
++        Shell,
++        layout::tiling::{ScrollingConfig, TilingMode},
++    },
+     state::{BackendData, State},
+     utils::prelude::OutputExt,
+     wayland::protocols::{
+@@ -118,6 +121,12 @@
+     pub system_actions: BTreeMap<shortcuts::action::System, String>,
+     /// Hardware display color temperature in Kelvin (1500..=6500, 6500 = neutral)
+     pub color_temperature: u32,
++    /// Default tiling layout mode for new workspaces (`Grid` or `Scrolling`)
++    pub tiling_mode: TilingMode,
++    /// Scrollable tiling options (`com.system76.CosmicComp/v1/scrolling_tiling`)
++    pub scrolling_tiling: ScrollingConfig,
++    /// Per-workspace tiling mode overrides keyed by `"{output}:{index}"`
++    pub workspace_tiling_modes: BTreeMap<String, TilingMode>,
+ }
+ 
+ #[derive(Debug)]
+@@ -386,6 +395,14 @@
+             .get::<u32>("color_temperature")
+             .unwrap_or(6500)
+             .clamp(1500, 6500);
++        let tiling_mode = config.get::<TilingMode>("tiling_mode").unwrap_or_default();
++        let scrolling_tiling = config
++            .get::<ScrollingConfig>("scrolling_tiling")
++            .unwrap_or_default()
++            .sanitized();
++        let workspace_tiling_modes = config
++            .get::<BTreeMap<String, TilingMode>>("workspace_tiling_modes")
++            .unwrap_or_default();
+ 
+         let _ = loop_handle.insert_idle(|state| {
+             let filter_conf = state.common.config.dynamic_conf.screen_filter();
+@@ -411,6 +428,9 @@
+             tiling_exceptions,
+             workspace_assignments,
+             color_temperature,
++            tiling_mode,
++            scrolling_tiling,
++            workspace_tiling_modes,
+         }
+     }
+ 
+@@ -1117,6 +1137,49 @@
+                     }
+                 }
+             }
++            "tiling_mode" => {
++                let new = config.get::<TilingMode>("tiling_mode").unwrap_or_default();
++                if new != state.common.config.tiling_mode {
++                    state.common.config.tiling_mode = new;
++                    state.common.shell.write().workspaces.update_default_tiling_mode(new);
++                    let outputs: Vec<_> = state.common.shell.read().outputs().cloned().collect();
++                    for output in outputs {
++                        state.backend.schedule_render(&output);
++                    }
++                }
++            }
++            "scrolling_tiling" => {
++                let new = config
++                    .get::<ScrollingConfig>("scrolling_tiling")
++                    .unwrap_or_default()
++                    .sanitized();
++                if new != state.common.config.scrolling_tiling {
++                    state.common.config.scrolling_tiling = new.clone();
++                    state.common.shell.write().workspaces.update_scrolling_config(new);
++                    let outputs: Vec<_> = state.common.shell.read().outputs().cloned().collect();
++                    for output in outputs {
++                        state.backend.schedule_render(&output);
++                    }
++                }
++            }
++            "workspace_tiling_modes" => {
++                let new = config
++                    .get::<BTreeMap<String, TilingMode>>("workspace_tiling_modes")
++                    .unwrap_or_default();
++                if new != state.common.config.workspace_tiling_modes {
++                    state.common.config.workspace_tiling_modes = new.clone();
++                    state
++                        .common
++                        .shell
++                        .write()
++                        .workspaces
++                        .update_workspace_tiling_modes(new);
++                    let outputs: Vec<_> = state.common.shell.read().outputs().cloned().collect();
++                    for output in outputs {
++                        state.backend.schedule_render(&output);
++                    }
++                }
++            }
+             _ => {}
+         }
+     }
+diff --git a/src/input/actions.rs b/src/input/actions.rs
+--- a/src/input/actions.rs	2026-12-31 18:55:37.419333519 +0530
++++ b/src/input/actions.rs	2026-12-31 21:48:18.712856846 +0530
+@@ -180,6 +180,7 @@
+                     self.spawn_command(command.clone());
+                 }
+             }
++            SwipeAction::ScrollStrip => {}
+         }
+     }
+ 
+@@ -1063,7 +1064,80 @@
+                 }
+             }
+ 
+-            Action::Spawn(command) => self.spawn_command(command),
++            Action::Spawn(command) => {
++                if let Some(scroll_cmd) = command.strip_prefix("cosmic-scroll:") {
++                    let output = seat.active_output();
++                    match scroll_cmd {
++                        "scratchpad-toggle" => {
++                            let (changed, focus) =
++                                self.common.shell.write().scratchpad_toggle(seat);
++                            if changed {
++                                Shell::set_focus(self, focus.as_ref(), seat, Some(serial), false);
++                                self.backend.schedule_render(&output);
++                            }
++                        }
++                        "scratchpad-move" => {
++                            let (changed, focus) = self.common.shell.write().scratchpad_move(seat);
++                            if changed {
++                                Shell::set_focus(self, focus.as_ref(), seat, Some(serial), false);
++                                self.backend.schedule_render(&output);
++                            }
++                        }
++                        _ => {
++                            let changed = match scroll_cmd {
++                                "cycle-width" => {
++                                    self.common.shell.write().scroll_cycle_column_width(seat)
++                                }
++                                "width-dec" => self
++                                    .common
++                                    .shell
++                                    .write()
++                                    .scroll_step_column_width(seat, -0.1),
++                                "width-inc" => self
++                                    .common
++                                    .shell
++                                    .write()
++                                    .scroll_step_column_width(seat, 0.1),
++                                "height-dec" => self
++                                    .common
++                                    .shell
++                                    .write()
++                                    .scroll_step_row_height(seat, -0.1),
++                                "height-inc" => self
++                                    .common
++                                    .shell
++                                    .write()
++                                    .scroll_step_row_height(seat, 0.1),
++                                "center-column" => {
++                                    self.common.shell.write().scroll_center_column(seat)
++                                }
++                                "consume-or-expel-left" => {
++                                    self.common.shell.write().scroll_consume_or_expel(seat, -1)
++                                }
++                                "consume-or-expel-right" => {
++                                    self.common.shell.write().scroll_consume_or_expel(seat, 1)
++                                }
++                                "maximize-column" => {
++                                    self.common.shell.write().scroll_toggle_maximize_column(seat)
++                                }
++                                "toggle-mode" => self.common.shell.write().scroll_toggle_workspace_mode(
++                                    seat,
++                                    &self.common.config.cosmic_helper,
++                                ),
++                                _ => {
++                                    warn!(scroll_cmd, "Unknown cosmic-scroll action");
++                                    false
++                                }
++                            };
++                            if changed {
++                                self.backend.schedule_render(&output);
++                            }
++                        }
++                    }
++                } else {
++                    self.spawn_command(command);
++                }
++            }
+ 
+             x @ Action::ZoomIn | x @ Action::ZoomOut => {
+                 let change = {
+diff --git a/src/input/gestures/mod.rs b/src/input/gestures/mod.rs
+--- a/src/input/gestures/mod.rs	2026-12-31 18:55:37.413715862 +0530
++++ b/src/input/gestures/mod.rs	2026-12-31 19:04:28.622581484 +0530
+@@ -17,6 +17,7 @@
+ pub enum SwipeAction {
+     NextWorkspace,
+     PrevWorkspace,
++    ScrollStrip,
+     FocusLeft,
+     FocusRight,
+     FocusUp,
+@@ -31,6 +32,10 @@
+     pub fn is_workspace_swipe(self) -> bool {
+         matches!(self, Self::NextWorkspace | Self::PrevWorkspace)
+     }
++
++    pub fn is_scroll_strip(self) -> bool {
++        matches!(self, Self::ScrollStrip)
++    }
+ }
+ 
+ #[derive(Debug, Clone)]
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+--- a/src/input/mod.rs	2026-12-31 18:55:37.414311151 +0530
++++ b/src/input/mod.rs	2026-12-31 22:23:53.339722577 +0530
+@@ -1233,6 +1233,15 @@
+                     self.common.idle_notifier_state.notify_activity(&seat);
+                     let mut activate_action: Option<SwipeAction> = None;
+                     let mut workspace_delta: Option<(f64, bool)> = None;
++                    let mut scroll_strip_delta: Option<f64> = None;
++                    let natural_scroll = if let Some(scroll_config) =
++                        &self.common.config.cosmic_conf.input_touchpad.scroll_config
++                        && let Some(natural) = scroll_config.natural_scroll
++                    {
++                        natural
++                    } else {
++                        true
++                    };
+                     if let Some(ref mut gesture_state) = self.common.gesture_state {
+                         let first_update = gesture_state.update(
+                             event.delta(),
+@@ -1240,17 +1249,14 @@
+                         );
+                         // Decide on action if first update
+                         if first_update {
+-                            let natural_scroll = if let Some(scroll_config) =
+-                                &self.common.config.cosmic_conf.input_touchpad.scroll_config
+-                                && let Some(natural) = scroll_config.natural_scroll
+-                            {
+-                                natural
+-                            } else {
+-                                true
+-                            };
+                             let overview_open = workspace_overview_is_open(&seat.active_output());
++                            let active_is_scrolling = self
++                                .common
++                                .shell
++                                .read()
++                                .is_active_workspace_scrolling(&seat.active_output());
+                             activate_action = match gesture_state.fingers {
+-                                // 3-finger: 1:1 workspace glide along workspace axis + focus window along cross axis
++                                // 3-finger: 1:1 workspace glide along workspace axis + 1:1 strip scroll (or focus) along cross axis
+                                 3 if !overview_open => {
+                                     if self.common.config.cosmic_conf.workspaces.workspace_layout
+                                         == WorkspaceLayout::Horizontal
+@@ -1290,8 +1296,20 @@
+                                                     Some(SwipeAction::NextWorkspace)
+                                                 }
+                                             }
+-                                            Some(Direction::Left) => Some(SwipeAction::FocusLeft),
+-                                            Some(Direction::Right) => Some(SwipeAction::FocusRight),
++                                            Some(Direction::Left) => {
++                                                if active_is_scrolling {
++                                                    Some(SwipeAction::ScrollStrip)
++                                                } else {
++                                                    Some(SwipeAction::FocusLeft)
++                                                }
++                                            }
++                                            Some(Direction::Right) => {
++                                                if active_is_scrolling {
++                                                    Some(SwipeAction::ScrollStrip)
++                                                } else {
++                                                    Some(SwipeAction::FocusRight)
++                                                }
++                                            }
+                                             _ => None,
+                                         }
+                                     }
+@@ -1330,6 +1348,23 @@
+                                     matches!(x, SwipeAction::NextWorkspace),
+                                 ));
+                             }
++                            Some(SwipeAction::ScrollStrip)
++                                if self.common.shell.read().session_lock.is_none() =>
++                            {
++                                let raw_dx = if first_update {
++                                    match gesture_state.direction {
++                                        Some(Direction::Left) => -gesture_state.delta,
++                                        Some(Direction::Right) => gesture_state.delta,
++                                        _ => event.delta().x,
++                                    }
++                                } else {
++                                    event.delta().x
++                                };
++                                let output_w = seat.active_output().geometry().size.w as f64;
++                                let scale = (output_w / 220.0).clamp(3.5, 8.0);
++                                let sign = if natural_scroll { -1.0 } else { 1.0 };
++                                scroll_strip_delta = Some(raw_dx * scale * sign);
++                            }
+                             _ => {}
+                         }
+                     } else {
+@@ -1354,6 +1389,19 @@
+                             .write()
+                             .update_workspace_delta(&seat.active_output(), delta, forward);
+                     }
++                    if let Some(delta_cam_x) = scroll_strip_delta
++                        && self.common.shell.read().session_lock.is_none()
++                    {
++                        let output = seat.active_output();
++                        if activate_action.is_some_and(|a| a.is_scroll_strip()) {
++                            self.common.shell.write().begin_scroll_gesture(&output);
++                        }
++                        self.common
++                            .shell
++                            .write()
++                            .update_scroll_gesture(&output, delta_cam_x);
++                        self.backend.schedule_render(&output);
++                    }
+                 }
+             }
+             InputEvent::GestureSwipeEnd { event, .. } => {
+@@ -1385,6 +1433,37 @@
+                                     &mut self.common.workspace_state.update(),
+                                 );
+                             }
++                            Some(SwipeAction::ScrollStrip)
++                                if self.common.shell.read().session_lock.is_none() =>
++                            {
++                                let natural_scroll = if let Some(scroll_config) =
++                                    &self.common.config.cosmic_conf.input_touchpad.scroll_config
++                                    && let Some(natural) = scroll_config.natural_scroll
++                                {
++                                    natural
++                                } else {
++                                    true
++                                };
++                                let output = seat.active_output();
++                                let output_w = output.geometry().size.w as f64;
++                                let scale = (output_w / 220.0).clamp(3.5, 8.0);
++                                let raw_vel_x = match gesture_state.direction {
++                                    Some(Direction::Left) => -gesture_state.velocity(),
++                                    Some(Direction::Right) => gesture_state.velocity(),
++                                    _ => 0.0,
++                                };
++                                let sign = if natural_scroll { -1.0 } else { 1.0 };
++                                let vel_cam_x = raw_vel_x * scale * sign;
++                                let new_focus = self
++                                    .common
++                                    .shell
++                                    .write()
++                                    .end_scroll_gesture(&output, vel_cam_x, event.cancelled());
++                                if let Some(target) = new_focus {
++                                    Shell::set_focus(self, Some(&target), &seat, None, false);
++                                }
++                                self.backend.schedule_render(&output);
++                            }
+                             Some(action) if !event.cancelled() && gesture_state.delta >= 35.0 => {
+                                 self.handle_swipe_action(action, &seat);
+                             }
+diff --git a/src/shell/focus/mod.rs b/src/shell/focus/mod.rs
+--- a/src/shell/focus/mod.rs	2026-12-31 18:55:37.391017145 +0530
++++ b/src/shell/focus/mod.rs	2026-12-31 19:04:28.616581513 +0530
+@@ -312,7 +312,7 @@
+         let mut focus_stack = workspace.focus_stack.get_mut(seat);
+         if Some(&target) != focus_stack.last() {
+             trace!(?target, "Focusing window.");
+-            focus_stack.append(target);
++            focus_stack.append(target.clone());
+             // also remove popup grabs, if we are switching focus
+             if let Some(mut popup_grab) = seat
+                 .user_data()
+@@ -323,6 +323,10 @@
+                 popup_grab.ungrab(PopupUngrabStrategy::All);
+             }
+         }
++        std::mem::drop(focus_stack);
++        if let FocusTarget::Window(mapped) = &target {
++            workspace.tiling_layer.ensure_visible(mapped);
++        }
+     }
+ 
+     fn update_active(&mut self) {
+diff --git a/src/shell/layout/tiling/grabs/resize.rs b/src/shell/layout/tiling/grabs/resize.rs
+--- a/src/shell/layout/tiling/grabs/resize.rs	2026-12-31 18:55:37.391285676 +0530
++++ b/src/shell/layout/tiling/grabs/resize.rs	2027-01-01 03:45:36.029697538 +0530
+@@ -344,6 +344,40 @@
+             let tiling_layer = &mut workspace.tiling_layer;
+             let gaps = tiling_layer.gaps();
+ 
++            if tiling_layer.scrolling.is_scrolling() {
++                let raw_delta = match self.orientation {
++                    Orientation::Vertical => delta.x,
++                    Orientation::Horizontal => delta.y,
++                };
++                self.accumulated_delta += raw_delta;
++                let delta_px = self.accumulated_delta.round() as i32;
++                if delta_px == 0 && !force {
++                    return false;
++                }
++                self.accumulated_delta -= delta_px as f64;
++                let sign = if self.left_up_idx == 1 { -1 } else { 1 };
++                let signed_px = delta_px * sign;
++                if signed_px != 0 {
++                    let mut tree = tiling_layer.queue.trees.back().unwrap().0.copy_clone();
++                    let changed = match self.orientation {
++                        Orientation::Vertical => {
++                            tiling_layer.scrolling.resize_column_px(&self.node, signed_px)
++                        }
++                        Orientation::Horizontal => tiling_layer.scrolling.resize_row_px(
++                            &self.node,
++                            signed_px,
++                            self.left_up_idx == 0,
++                        ),
++                    };
++                    if changed {
++                        let blocker =
++                            tiling_layer.update_positions_for_mode(&output, &mut tree, gaps);
++                        tiling_layer.queue.push_tree(tree, None, blocker);
++                    }
++                }
++                return false;
++            }
++
+             let mut tree = tiling_layer.queue.trees.back().unwrap().0.copy_clone();
+             match &mut self.old_tree {
+                 Some(old_tree) => {
+diff --git a/src/shell/layout/tiling/mod.rs b/src/shell/layout/tiling/mod.rs
+--- a/src/shell/layout/tiling/mod.rs	2026-12-31 18:55:37.402993289 +0530
++++ b/src/shell/layout/tiling/mod.rs	2027-01-01 03:47:15.080568241 +0530
+@@ -76,8 +76,10 @@
+ 
+ mod blocker;
+ mod grabs;
++pub mod scrolling;
+ pub use self::blocker::*;
+ pub use self::grabs::*;
++pub use self::scrolling::*;
+ 
+ pub const ANIMATION_DURATION: Duration = Duration::from_millis(200);
+ pub const MINIMIZE_ANIMATION_DURATION: Duration = Duration::from_millis(320);
+@@ -138,6 +140,7 @@
+     last_overview_hover: Option<(Option<Instant>, TargetZone)>,
+     pub theme: cosmic::Theme,
+     pub appearance: AppearanceConfig,
++    pub scrolling: ScrollingState,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq)]
+@@ -346,6 +349,7 @@
+     pub orientation: Orientation,
+     pub idx: usize,
+     pub sizes: Vec<i32>,
++    pub scrolling: Option<ScrollRestoreState>,
+ }
+ 
+ impl TilingLayout {
+@@ -354,6 +358,22 @@
+         appearance: AppearanceConfig,
+         output: &Output,
+     ) -> TilingLayout {
++        Self::new_with_mode(
++            theme,
++            appearance,
++            output,
++            TilingMode::Grid,
++            ScrollingConfig::default(),
++        )
++    }
++
++    pub fn new_with_mode(
++        theme: cosmic::Theme,
++        appearance: AppearanceConfig,
++        output: &Output,
++        mode: TilingMode,
++        scrolling_config: ScrollingConfig,
++    ) -> TilingLayout {
+         TilingLayout {
+             queue: TreeQueue {
+                 trees: {
+@@ -369,6 +389,433 @@
+             last_overview_hover: None,
+             theme,
+             appearance,
++            scrolling: ScrollingState::new(mode, scrolling_config),
++        }
++    }
++
++    pub fn tiling_mode(&self) -> TilingMode {
++        self.scrolling.mode
++    }
++
++    pub fn set_tiling_mode(&mut self, mode: TilingMode) {
++        if self.scrolling.mode == mode {
++            return;
++        }
++        let gaps = self.gaps();
++        let output = self.output.clone();
++
++        match mode {
++            TilingMode::Scrolling => {
++                let mut tree = self.queue.trees.back().unwrap().0.copy_clone();
++                let mut nodes: Vec<(NodeId, Rectangle<i32, Local>, bool)> = tree
++                    .root_node_id()
++                    .map(|root| {
++                        tree.traverse_pre_order_ids(root)
++                            .unwrap()
++                            .filter_map(|id| match tree.get(&id).ok()?.data() {
++                                Data::Mapped {
++                                    mapped,
++                                    last_geometry,
++                                    ..
++                                } => Some((id, *last_geometry, mapped.is_activated(false))),
++                                _ => None,
++                            })
++                            .collect()
++                    })
++                    .unwrap_or_default();
++                nodes.sort_by_key(|(_, geo, _)| (geo.loc.x, geo.loc.y));
++
++                let active_idx = nodes.iter().position(|(_, _, active)| *active).unwrap_or(0);
++                let default_w = self.scrolling.config.default_column_width;
++                self.scrolling.mode = TilingMode::Scrolling;
++                self.scrolling.columns = nodes
++                    .into_iter()
++                    .map(|(id, _, _)| ScrollColumn::new(id, default_w))
++                    .collect();
++                self.scrolling.focused_col =
++                    active_idx.min(self.scrolling.columns.len().saturating_sub(1));
++                self.scrolling.focused_row = 0;
++
++                let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
++                self.scrolling.reclamp_camera();
++                self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
++            }
++            TilingMode::Grid => {
++                let (live_nodes, mapped_by_id): (Vec<NodeId>, HashMap<NodeId, CosmicMapped>) = {
++                    let old_tree = &self.queue.trees.back().unwrap().0;
++                    let mut ids = Vec::new();
++                    let mut map = HashMap::new();
++                    if let Some(root) = old_tree.root_node_id() {
++                        for id in old_tree.traverse_pre_order_ids(root).unwrap() {
++                            if let Ok(node) = old_tree.get(&id)
++                                && let Data::Mapped { mapped, .. } = node.data()
++                            {
++                                ids.push(id.clone());
++                                map.insert(id, mapped.clone());
++                            }
++                        }
++                    }
++                    (ids, map)
++                };
++                self.scrolling.sync_with_nodes(&live_nodes);
++
++                let cols: Vec<Vec<CosmicMapped>> = self
++                    .scrolling
++                    .columns
++                    .iter()
++                    .map(|col| {
++                        col.windows
++                            .iter()
++                            .filter_map(|w| mapped_by_id.get(&w.node_id).cloned())
++                            .collect::<Vec<_>>()
++                    })
++                    .filter(|c| !c.is_empty())
++                    .collect();
++
++                self.scrolling.mode = TilingMode::Grid;
++                self.scrolling.columns.clear();
++                self.scrolling.snap_camera_to(0.0);
++
++                let mut new_tree = Tree::new();
++                let zone = layer_map_for_output(&output).non_exclusive_zone().as_local();
++
++                if cols.len() == 1 && cols[0].len() == 1 {
++                    let mapped = &cols[0][0];
++                    let id = new_tree
++                        .insert(
++                            Node::new(Data::Mapped {
++                                mapped: mapped.clone(),
++                                last_geometry: zone,
++                                minimize_rect: None,
++                            }),
++                            InsertBehavior::AsRoot,
++                        )
++                        .unwrap();
++                    *mapped.tiling_node_id.lock().unwrap() = Some(id);
++                } else if cols.len() == 1 {
++                    let col = &cols[0];
++                    let root = new_tree
++                        .insert(
++                            Node::new(Data::Group {
++                                orientation: Orientation::Horizontal,
++                                sizes: vec![(zone.size.h / col.len() as i32).max(1); col.len()],
++                                last_geometry: zone,
++                                alive: Arc::new(()),
++                                pill_indicator: None,
++                            }),
++                            InsertBehavior::AsRoot,
++                        )
++                        .unwrap();
++                    for mapped in col {
++                        let id = new_tree
++                            .insert(
++                                Node::new(Data::Mapped {
++                                    mapped: mapped.clone(),
++                                    last_geometry: zone,
++                                    minimize_rect: None,
++                                }),
++                                InsertBehavior::UnderNode(&root),
++                            )
++                            .unwrap();
++                        *mapped.tiling_node_id.lock().unwrap() = Some(id);
++                    }
++                } else if cols.len() > 1 {
++                    let root = new_tree
++                        .insert(
++                            Node::new(Data::Group {
++                                orientation: Orientation::Vertical,
++                                sizes: vec![(zone.size.w / cols.len() as i32).max(1); cols.len()],
++                                last_geometry: zone,
++                                alive: Arc::new(()),
++                                pill_indicator: None,
++                            }),
++                            InsertBehavior::AsRoot,
++                        )
++                        .unwrap();
++                    for col in &cols {
++                        if col.len() == 1 {
++                            let mapped = &col[0];
++                            let id = new_tree
++                                .insert(
++                                    Node::new(Data::Mapped {
++                                        mapped: mapped.clone(),
++                                        last_geometry: zone,
++                                        minimize_rect: None,
++                                    }),
++                                    InsertBehavior::UnderNode(&root),
++                                )
++                                .unwrap();
++                            *mapped.tiling_node_id.lock().unwrap() = Some(id);
++                        } else {
++                            let sub = new_tree
++                                .insert(
++                                    Node::new(Data::Group {
++                                        orientation: Orientation::Horizontal,
++                                        sizes: vec![
++                                            (zone.size.h / col.len() as i32).max(1);
++                                            col.len()
++                                        ],
++                                        last_geometry: zone,
++                                        alive: Arc::new(()),
++                                        pill_indicator: None,
++                                    }),
++                                    InsertBehavior::UnderNode(&root),
++                                )
++                                .unwrap();
++                            for mapped in col {
++                                let id = new_tree
++                                    .insert(
++                                        Node::new(Data::Mapped {
++                                            mapped: mapped.clone(),
++                                            last_geometry: zone,
++                                            minimize_rect: None,
++                                        }),
++                                        InsertBehavior::UnderNode(&sub),
++                                    )
++                                    .unwrap();
++                                *mapped.tiling_node_id.lock().unwrap() = Some(id);
++                            }
++                        }
++                    }
++                }
++
++                let blocker = TilingLayout::update_positions(&output, &mut new_tree, gaps);
++                self.queue.push_tree(new_tree, ANIMATION_DURATION, blocker);
++            }
++        }
++    }
++
++    pub fn set_scrolling_config(&mut self, config: ScrollingConfig) {
++        let config = config.sanitized();
++        if self.scrolling.config == config {
++            return;
++        }
++        self.scrolling.config = config;
++        if self.scrolling.is_scrolling() {
++            self.recalculate();
++            self.scrolling.reclamp_camera();
++        }
++    }
++
++    pub fn ensure_visible(&mut self, mapped: &CosmicMapped) -> bool {
++        if !self.scrolling.is_scrolling() {
++            return false;
++        }
++        let Some(node_id) = mapped.tiling_node_id.lock().unwrap().clone() else {
++            return false;
++        };
++        self.scrolling.focus_node(&node_id)
++    }
++
++    pub fn cycle_column_width(&mut self, mapped: &CosmicMapped) -> bool {
++        if !self.scrolling.is_scrolling() {
++            return false;
++        }
++        let Some(node_id) = mapped.tiling_node_id.lock().unwrap().clone() else {
++            return false;
++        };
++        if !self.scrolling.cycle_column_width(&node_id) {
++            return false;
++        }
++        self.recalculate();
++        true
++    }
++
++    pub fn step_column_width(&mut self, mapped: &CosmicMapped, delta_prop: f32) -> bool {
++        if !self.scrolling.is_scrolling() {
++            return false;
++        }
++        let Some(node_id) = mapped.tiling_node_id.lock().unwrap().clone() else {
++            return false;
++        };
++        if !self.scrolling.step_column_width(&node_id, delta_prop) {
++            return false;
++        }
++        self.recalculate();
++        true
++    }
++
++    pub fn step_row_height(&mut self, mapped: &CosmicMapped, delta_prop: f32) -> bool {
++        if !self.scrolling.is_scrolling() {
++            return false;
++        }
++        let Some(node_id) = mapped.tiling_node_id.lock().unwrap().clone() else {
++            return false;
++        };
++        if !self.scrolling.step_row_height(&node_id, delta_prop) {
++            return false;
++        }
++        self.recalculate();
++        true
++    }
++
++    pub fn toggle_maximize_column(&mut self, mapped: &CosmicMapped) -> bool {
++        if !self.scrolling.is_scrolling() {
++            return false;
++        }
++        let Some(node_id) = mapped.tiling_node_id.lock().unwrap().clone() else {
++            return false;
++        };
++        if !self.scrolling.toggle_maximize_column(&node_id) {
++            return false;
++        }
++        self.recalculate();
++        true
++    }
++
++    pub fn set_maximize_column(&mut self, mapped: &CosmicMapped, maximized: bool) -> bool {
++        if !self.scrolling.is_scrolling() {
++            return false;
++        }
++        let Some(node_id) = mapped.tiling_node_id.lock().unwrap().clone() else {
++            return false;
++        };
++        if !self.scrolling.set_maximize_column(&node_id, maximized) {
++            return false;
++        }
++        self.recalculate();
++        true
++    }
++
++    pub fn is_column_maximized(&self, mapped: &CosmicMapped) -> bool {
++        if !self.scrolling.is_scrolling() {
++            return false;
++        }
++        let Some(node_id) = mapped.tiling_node_id.lock().unwrap().clone() else {
++            return false;
++        };
++        self.scrolling.is_column_maximized(&node_id)
++    }
++
++    pub fn center_focused_column(&mut self) -> bool {
++        if !self.scrolling.is_scrolling() {
++            return false;
++        }
++        self.scrolling.center_focused_column()
++    }
++
++    pub fn consume_or_expel(&mut self, mapped: &CosmicMapped, dir: i32) -> bool {
++        if !self.scrolling.is_scrolling() {
++            return false;
++        }
++        let Some(node_id) = mapped.tiling_node_id.lock().unwrap().clone() else {
++            return false;
++        };
++        if !self.scrolling.consume_or_expel(&node_id, dir) {
++            return false;
++        }
++        self.recalculate();
++        true
++    }
++
++    pub fn begin_scroll_gesture(&mut self) {
++        if self.scrolling.is_scrolling() {
++            self.scrolling.begin_gesture();
++        }
++    }
++
++    pub fn update_scroll_gesture(&mut self, delta_camera_x: f64) {
++        if self.scrolling.is_scrolling() {
++            self.scrolling.update_gesture(delta_camera_x);
++        }
++    }
++
++    pub fn end_scroll_gesture(
++        &mut self,
++        velocity_px_per_sec: f64,
++        cancelled: bool,
++    ) -> Option<CosmicMapped> {
++        if !self.scrolling.is_scrolling() {
++            return None;
++        }
++        let target_node = self.scrolling.end_gesture(velocity_px_per_sec, cancelled)?;
++        self.element_for_node(&target_node).cloned()
++    }
++
++    fn sync_scrolling_client_geometries(&self) {
++        if !self.scrolling.is_scrolling() {
++            return;
++        }
++        let cam_offset = self.scrolling.camera_offset();
++        let tree = &self.queue.trees.back().unwrap().0;
++        if let Some(root) = tree.root_node_id() {
++            for node in tree.traverse_pre_order(root).unwrap() {
++                if let Data::Mapped {
++                    mapped,
++                    last_geometry,
++                    ..
++                } = node.data()
++                    && !(mapped.is_fullscreen(true) || mapped.is_maximized(true))
++                {
++                    let mut screen_geo = *last_geometry;
++                    screen_geo.loc.x -= cam_offset;
++                    mapped.set_geometry(screen_geo.to_global(&self.output));
++                }
++            }
++        }
++    }
++
++    fn update_positions_for_mode(
++        &mut self,
++        output: &Output,
++        tree: &mut Tree<Data>,
++        gaps: (i32, i32),
++    ) -> Option<TilingBlocker> {
++        if !self.scrolling.is_scrolling() {
++            return TilingLayout::update_positions(output, tree, gaps);
++        }
++
++        let live_nodes: Vec<NodeId> = tree
++            .root_node_id()
++            .map(|root| {
++                tree.traverse_pre_order_ids(root)
++                    .unwrap()
++                    .filter(|id| {
++                        tree.get(id)
++                            .ok()
++                            .is_some_and(|node| node.data().is_mapped(None))
++                    })
++                    .collect()
++            })
++            .unwrap_or_default();
++
++        self.scrolling.sync_with_nodes(&live_nodes);
++
++        let (outer, inner) = gaps;
++        let margin = outer + inner;
++        let mut usable = layer_map_for_output(output).non_exclusive_zone().as_local();
++        usable.loc.x += margin;
++        usable.loc.y += margin;
++        usable.size.w = (usable.size.w - margin * 2).max(MIN_COLUMN_WIDTH);
++        usable.size.h = (usable.size.h - margin * 2).max(MIN_ROW_HEIGHT);
++
++        let geos = self.scrolling.compute_geometries(usable, inner);
++        self.scrolling.clamp_camera_to_bounds();
++        let cam_offset = self.scrolling.camera_offset();
++
++        let mut configures = Vec::new();
++        for (node_id, strip_geo) in geos {
++            if let Ok(node) = tree.get_mut(&node_id) {
++                let data = node.data_mut();
++                data.update_geometry(strip_geo);
++                if let Data::Mapped { mapped, .. } = data
++                    && !(mapped.is_fullscreen(true) || mapped.is_maximized(true))
++                {
++                    mapped.set_tiled(true);
++                    let mut screen_geo = strip_geo;
++                    screen_geo.loc.x -= cam_offset;
++                    mapped.set_geometry(screen_geo.to_global(output));
++                    if let Some(serial) = mapped.configure() {
++                        configures.push((mapped.active_window(), serial));
++                    }
++                }
++            }
++        }
++
++        if !configures.is_empty() {
++            Some(TilingBlocker::new(configures))
++        } else {
++            None
+         }
+     }
+ 
+@@ -388,9 +835,12 @@
+             }
+         }
+ 
+-        let blocker = TilingLayout::update_positions(output, &mut tree, gaps);
++        let blocker = self.update_positions_for_mode(output, &mut tree, gaps);
+         self.queue.push_tree(tree, None, blocker);
+         self.output = output.clone();
++        if self.scrolling.is_scrolling() {
++            self.scrolling.reclamp_camera();
++        }
+     }
+ 
+     pub fn map<'a>(
+@@ -399,9 +849,19 @@
+         focus_stack: Option<impl Iterator<Item = &'a FocusTarget> + 'a>,
+         direction: Option<Direction>,
+     ) {
++        self.map_with_scroll(window, focus_stack, direction, None);
++    }
++
++    pub fn map_with_scroll<'a>(
++        &mut self,
++        window: CosmicMapped,
++        focus_stack: Option<impl Iterator<Item = &'a FocusTarget> + 'a>,
++        direction: Option<Direction>,
++        scroll_restore: Option<ScrollRestoreState>,
++    ) {
+         window.output_enter(&self.output, window.bbox());
+         window.set_bounds(self.output.geometry().size.as_logical());
+-        self.map_internal(window, focus_stack, direction, None);
++        self.map_internal_with_scroll(window, focus_stack, direction, None, scroll_restore);
+     }
+ 
+     pub fn map_internal<'a>(
+@@ -411,6 +871,17 @@
+         direction: Option<Direction>,
+         minimize_rect: Option<Rectangle<i32, Local>>,
+     ) {
++        self.map_internal_with_scroll(window, focus_stack, direction, minimize_rect, None);
++    }
++
++    fn map_internal_with_scroll<'a>(
++        &mut self,
++        window: impl Into<CosmicMapped>,
++        focus_stack: Option<impl Iterator<Item = &'a FocusTarget> + 'a>,
++        direction: Option<Direction>,
++        minimize_rect: Option<Rectangle<i32, Local>>,
++        scroll_restore: Option<ScrollRestoreState>,
++    ) {
+         let gaps = self.gaps();
+ 
+         let mut tree = self.queue.trees.back().unwrap().0.copy_clone();
+@@ -423,15 +894,27 @@
+             ANIMATION_DURATION
+         };
+ 
++        let window: CosmicMapped = window.into();
+         TilingLayout::map_to_tree(
+             &mut tree,
+-            window,
++            window.clone(),
+             &self.output,
+-            last_active,
++            last_active.clone(),
+             direction,
+             minimize_rect,
+         );
+-        let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++        if self.scrolling.is_scrolling()
++            && let Some(new_id) = window.tiling_node_id.lock().unwrap().clone()
++        {
++            if let Some(restore) = scroll_restore {
++                self.scrolling
++                    .restore_node(new_id, restore, last_active.as_ref());
++            } else {
++                self.scrolling.insert_column(new_id, last_active.as_ref());
++            }
++        }
++        let output = self.output.clone();
++        let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+         self.queue.push_tree(tree, duration, blocker);
+     }
+ 
+@@ -447,14 +930,17 @@
+         window.output_enter(&self.output, window.bbox());
+         window.set_bounds(self.output.geometry().size.as_logical());
+ 
++        let mut scroll_restore = None;
+         if let Some(RestoreTilingState {
+             parent,
+             sibling,
+             orientation,
+             idx,
+             mut sizes,
++            scrolling,
+         }) = tiling_state
+         {
++            scroll_restore = scrolling;
+             if let Some(node) = parent.as_ref().and_then(|parent| tree.get_mut(parent).ok())
+                 && let Data::Group {
+                     orientation: current_orientation,
+@@ -497,9 +983,17 @@
+                     .insert(new_node, InsertBehavior::UnderNode(&parent_id))
+                     .unwrap();
+                 tree.make_nth_sibling(&new_id, idx).unwrap();
+-                *window.tiling_node_id.lock().unwrap() = Some(new_id);
++                *window.tiling_node_id.lock().unwrap() = Some(new_id.clone());
++                if self.scrolling.is_scrolling() {
++                    if let Some(restore) = scroll_restore.take() {
++                        self.scrolling.restore_node(new_id, restore, None);
++                    } else {
++                        self.scrolling.insert_column(new_id, None);
++                    }
++                }
+ 
+-                let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++                let output = self.output.clone();
++                let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+                 self.queue
+                     .push_tree(tree, MINIMIZE_ANIMATION_DURATION, blocker);
+                 return;
+@@ -535,17 +1029,25 @@
+                     *default_sizes = sizes;
+                 }
+ 
+-                *window.tiling_node_id.lock().unwrap() = Some(new_id);
++                *window.tiling_node_id.lock().unwrap() = Some(new_id.clone());
++                if self.scrolling.is_scrolling() {
++                    if let Some(restore) = scroll_restore.take() {
++                        self.scrolling.restore_node(new_id, restore, None);
++                    } else {
++                        self.scrolling.insert_column(new_id, None);
++                    }
++                }
+ 
+-                let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++                let output = self.output.clone();
++                let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+                 self.queue
+                     .push_tree(tree, MINIMIZE_ANIMATION_DURATION, blocker);
+                 return;
+             }
+         }
+ 
+-        // else add as new_window
+-        self.map_internal(window, focus_stack, None, from);
++        // else add as new_window (preserving scrolling column restore state if captured)
++        self.map_internal_with_scroll(window, focus_stack, None, from, scroll_restore);
+     }
+ 
+     fn map_to_tree(
+@@ -640,7 +1142,8 @@
+             old.output_leave(&self.output);
+             new.output_enter(&self.output, new.bbox());
+ 
+-            let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++            let output = self.output.clone();
++            let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+             self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
+         }
+     }
+@@ -817,12 +1320,17 @@
+                 let other_gaps = other.gaps();
+ 
+                 TilingLayout::unmap_internal(&mut this_tree, &desc.node);
++                if this.scrolling.is_scrolling() {
++                    this.scrolling.remove_node(&desc.node);
++                }
++                let this_output = this.output.clone();
+                 let blocker =
+-                    TilingLayout::update_positions(&this.output, &mut this_tree, this_gaps);
++                    this.update_positions_for_mode(&this_output, &mut this_tree, this_gaps);
+                 this.queue.push_tree(this_tree, ANIMATION_DURATION, blocker);
+ 
++                let other_output = other.output.clone();
+                 let blocker =
+-                    TilingLayout::update_positions(&other.output, &mut other_tree, other_gaps);
++                    other.update_positions_for_mode(&other_output, &mut other_tree, other_gaps);
+                 other
+                     .queue
+                     .push_tree(other_tree, ANIMATION_DURATION, blocker);
+@@ -1258,19 +1766,22 @@
+         }
+ 
+         let this_gaps = this.gaps();
+-        let blocker = TilingLayout::update_positions(&this.output, &mut this_tree, this_gaps);
++        let this_output = this.output.clone();
++        let blocker = this.update_positions_for_mode(&this_output, &mut this_tree, this_gaps);
+         this.queue.push_tree(this_tree, ANIMATION_DURATION, blocker);
+ 
+         let has_other_tree = other_tree.is_some();
+         if let Some(mut other_tree) = other_tree {
+-            let (other_queue, gaps) = if let Some(other) = other.as_mut() {
++            if let Some(other) = other.as_mut() {
+                 let other_gaps = other.gaps();
+-                (&mut other.queue, other_gaps)
++                let blocker =
++                    other.update_positions_for_mode(&other_output, &mut other_tree, other_gaps);
++                other.queue.push_tree(other_tree, ANIMATION_DURATION, blocker);
+             } else {
+-                (&mut this.queue, this_gaps)
+-            };
+-            let blocker = TilingLayout::update_positions(&other_output, &mut other_tree, gaps);
+-            other_queue.push_tree(other_tree, ANIMATION_DURATION, blocker);
++                let blocker =
++                    this.update_positions_for_mode(&other_output, &mut other_tree, this_gaps);
++                this.queue.push_tree(other_tree, ANIMATION_DURATION, blocker);
++            }
+         }
+ 
+         match (&this_desc.stack_window, &other_desc.stack_window) {
+@@ -1316,15 +1827,16 @@
+             .unwrap()
+             .clone()
+             .ok_or(NodeIdError::NodeIdNoLongerValid)?;
++        let scroll_restore = self
++            .scrolling
++            .is_scrolling()
++            .then(|| self.scrolling.capture_restore_state(&node_id))
++            .flatten();
+         let state = {
+             let tree = &self.queue.trees.back().unwrap().0;
+-            tree.get(&node_id).unwrap().parent().and_then(|parent_id| {
+-                let parent = tree.get(parent_id).unwrap();
+-                let idx = parent
+-                    .children()
+-                    .iter()
+-                    .position(|id| id == &node_id)
+-                    .unwrap();
++            let grid_state = tree.get(&node_id)?.parent().and_then(|parent_id| {
++                let parent = tree.get(parent_id).ok()?;
++                let idx = parent.children().iter().position(|id| id == &node_id)?;
+                 if let Data::Group {
+                     orientation, sizes, ..
+                 } = parent.data()
+@@ -1337,6 +1849,7 @@
+                             orientation: *orientation,
+                             idx,
+                             sizes: sizes.clone(),
++                            scrolling: scroll_restore.clone(),
+                         })
+                     } else {
+                         Some(RestoreTilingState {
+@@ -1345,11 +1858,22 @@
+                             orientation: *orientation,
+                             idx,
+                             sizes: sizes.clone(),
++                            scrolling: scroll_restore.clone(),
+                         })
+                     }
+                 } else {
+                     None
+                 }
++            });
++            grid_state.or_else(|| {
++                scroll_restore.map(|s| RestoreTilingState {
++                    parent: None,
++                    sibling: None,
++                    orientation: Orientation::Vertical,
++                    idx: 0,
++                    sizes: Vec::new(),
++                    scrolling: Some(s),
++                })
+             })
+         };
+ 
+@@ -1431,13 +1955,17 @@
+             let mut tree = self.queue.trees.back().unwrap().0.copy_clone();
+ 
+             TilingLayout::unmap_internal(&mut tree, &node_id);
++            if self.scrolling.is_scrolling() {
++                self.scrolling.remove_node(&node_id);
++            }
+ 
+             let duration = if minimizing {
+                 MINIMIZE_ANIMATION_DURATION
+             } else {
+                 ANIMATION_DURATION
+             };
+-            let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++            let output = self.output.clone();
++            let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+             self.queue.push_tree(tree, duration, blocker);
+ 
+             return true;
+@@ -1499,7 +2027,8 @@
+             let node = self.queue.trees.back().unwrap().0.get(id).ok()?;
+             let data = node.data();
+             assert!(data.is_mapped(Some(elem)));
+-            let geo = *data.geometry();
++            let mut geo = *data.geometry();
++            geo.loc.x -= self.scrolling.camera_offset();
+             Some(geo)
+         } else {
+             None
+@@ -1551,9 +2080,13 @@
+                         },
+                     )
+                     .unwrap();
+-                    *mapped.tiling_node_id.lock().unwrap() = Some(new_id);
++                    *mapped.tiling_node_id.lock().unwrap() = Some(new_id.clone());
++                    if self.scrolling.is_scrolling() {
++                        self.scrolling.insert_column(new_id, Some(&node_id));
++                    }
+ 
+-                    let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++                    let output = self.output.clone();
++                    let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+                     self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
+                     return MoveResult::ShiftFocus(mapped.into());
+                 }
+@@ -1561,6 +2094,34 @@
+             }
+         }
+ 
++        if self.scrolling.is_scrolling() {
++            let (dx, dy) = match direction {
++                Direction::Left => (-1, 0),
++                Direction::Right => (1, 0),
++                Direction::Up => (0, -1),
++                Direction::Down => (0, 1),
++            };
++            return match self.scrolling.move_node(&node_id, dx, dy) {
++                ScrollMoveOutcome::Moved => {
++                    let output = self.output.clone();
++                    let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
++                    self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
++                    MoveResult::Done
++                }
++                ScrollMoveOutcome::AtEdge => match data {
++                    FocusedNodeData::Window(window) => MoveResult::MoveFurther(window.into()),
++                    FocusedNodeData::Group(focus_stack, alive) => MoveResult::MoveFurther(
++                        WindowGroup {
++                            node: node_id,
++                            alive,
++                            focus_stack,
++                        }
++                        .into(),
++                    ),
++                },
++            };
++        }
++
+         let mut child_id = node_id.clone();
+         // Without a parent to start with, just return
+         let Some(og_parent) = tree.get(&node_id).unwrap().parent().cloned() else {
+@@ -1855,6 +2416,29 @@
+ 
+         let (last_node_id, data) = focused;
+ 
++        if self.scrolling.is_scrolling() {
++            let (dx, dy) = match direction {
++                FocusDirection::Left => (-1, 0),
++                FocusDirection::Right => (1, 0),
++                FocusDirection::Up => (0, -1),
++                FocusDirection::Down => (0, 1),
++                FocusDirection::In | FocusDirection::Out => return FocusResult::None,
++            };
++            return self
++                .scrolling
++                .neighbor_node(&last_node_id, dx, dy)
++                .and_then(|next_id| match tree.get(&next_id).ok()?.data() {
++                    Data::Mapped { mapped, .. } => {
++                        if let Some(stack) = mapped.stack_ref() {
++                            stack.focus_stack();
++                        }
++                        Some(FocusResult::Some(mapped.clone().into()))
++                    }
++                    _ => None,
++                })
++                .unwrap_or(FocusResult::None);
++        }
++
+         if direction == FocusDirection::In {
+             if swap_desc
+                 .as_ref()
+@@ -2115,7 +2699,8 @@
+ 
+             *orientation = new_orientation;
+ 
+-            let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++            let output = self.output.clone();
++            let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+             self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
+         }
+     }
+@@ -2192,12 +2777,16 @@
+                     &mut tree,
+                     window.clone(),
+                     &self.output,
+-                    Some(current_node),
++                    Some(current_node.clone()),
+                     None,
+                     None,
+                 );
+ 
+                 let node = window.tiling_node_id.lock().unwrap().clone().unwrap();
++                if self.scrolling.is_scrolling() {
++                    self.scrolling
++                        .insert_column(node.clone(), Some(&current_node));
++                }
+                 if focused {
+                     new_elements.insert(0, window);
+                 } else {
+@@ -2235,7 +2824,8 @@
+             }
+         };
+ 
+-        let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++        let output = self.output.clone();
++        let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+         self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
+ 
+         Some(result)
+@@ -2312,7 +2902,8 @@
+                         minimize_rect: None,
+                     };
+ 
+-                    let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++                    let output = self.output.clone();
++                    let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+                     self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
+ 
+                     return Some(KeyboardFocusTarget::Element(mapped));
+@@ -2327,7 +2918,8 @@
+         let gaps = self.gaps();
+ 
+         let mut tree = self.queue.trees.back().unwrap().0.copy_clone();
+-        let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++        let output = self.output.clone();
++        let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+         self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
+     }
+ 
+@@ -2369,10 +2961,13 @@
+     }
+ 
+     pub fn animations_going(&self) -> bool {
+-        self.queue.animation_start.is_some()
++        self.queue.animation_start.is_some() || self.scrolling.is_animating()
+     }
+ 
+     pub fn update_animation_state(&mut self) -> HashMap<ClientId, Client> {
++        if self.scrolling.is_scrolling() && self.scrolling.update_animation() {
++            self.sync_scrolling_client_geometries();
++        }
+         let mut clients = HashMap::new();
+         let mut ready_trees = 0;
+         for (_, _, blocker) in self.queue.trees.iter().skip(1) {
+@@ -2491,6 +3086,20 @@
+         mut node_id: NodeId,
+         edge: ResizeEdge,
+     ) -> Option<(NodeId, usize, Orientation)> {
++        if self.scrolling.is_scrolling() {
++            if edge.intersects(ResizeEdge::LEFT | ResizeEdge::RIGHT) {
++                let is_left = if edge.contains(ResizeEdge::LEFT) { 1 } else { 0 };
++                return Some((node_id, is_left, Orientation::Vertical));
++            }
++            if edge.intersects(ResizeEdge::TOP | ResizeEdge::BOTTOM)
++                && self.scrolling.column_len_for_node(&node_id) > 1
++            {
++                let is_top = if edge.contains(ResizeEdge::TOP) { 1 } else { 0 };
++                return Some((node_id, is_top, Orientation::Horizontal));
++            }
++            return None;
++        }
++
+         let tree = self.tree();
+ 
+         while let Some(group_id) = tree.get(&node_id).unwrap().parent().cloned() {
+@@ -2551,6 +3160,31 @@
+             return false;
+         };
+ 
++        if self.scrolling.is_scrolling() {
++            let signed_amount = if direction == ResizeDirection::Inwards {
++                -amount
++            } else {
++                amount
++            };
++            let changed = if edges.contains(ResizeEdge::LEFT) || edges.contains(ResizeEdge::RIGHT) {
++                self.scrolling.resize_column_px(&node_id, signed_amount)
++            } else if edges.contains(ResizeEdge::TOP) || edges.contains(ResizeEdge::BOTTOM) {
++                self.scrolling.resize_row_px(
++                    &node_id,
++                    signed_amount,
++                    edges.contains(ResizeEdge::BOTTOM),
++                )
++            } else {
++                false
++            };
++            if changed {
++                let output = self.output.clone();
++                let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
++                self.queue.push_tree(tree, None, blocker);
++            }
++            return true;
++        }
++
+         while let Some(group_id) = tree.get(&node_id).unwrap().parent().cloned() {
+             let orientation = tree.get(&group_id).unwrap().data().orientation();
+             if !((orientation == Orientation::Vertical
+@@ -2668,8 +3302,9 @@
+ 
+             // If anything was changed, push updated tree
+             if let Some(mut new_tree) = new_tree {
+-                let blocker =
+-                    TilingLayout::update_positions(&self.output, &mut new_tree, self.gaps());
++                let output = self.output.clone();
++                let gaps = self.gaps();
++                let blocker = self.update_positions_for_mode(&output, &mut new_tree, gaps);
+                 self.queue.push_tree(new_tree, ANIMATION_DURATION, blocker);
+             }
+         }
+@@ -2828,7 +3463,8 @@
+             }
+         }
+ 
+-        let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++        let output = self.output.clone();
++        let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+         self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
+ 
+         let location = self.element_geometry(&mapped).unwrap().loc;
+@@ -3184,9 +3820,18 @@
+         seat: &Seat<State>,
+     ) -> Option<KeyboardFocusTarget> {
+         let location = location_f64.to_i32_floor();
++        let visible_zone = self
++            .scrolling
++            .is_scrolling()
++            .then(|| layer_map_for_output(&self.output).non_exclusive_zone().as_local());
+ 
+         for (mapped, geo) in self.mapped() {
+             // Tiled windows are rendered cropped to their tile (`geo`), so input must be bound to the tile as well
++            if let Some(zone) = visible_zone
++                && !zone.contains(location)
++            {
++                continue;
++            }
+             if !geo.contains(location) {
+                 continue;
+             }
+@@ -3253,7 +3898,16 @@
+         let location = location_f64.to_i32_floor();
+ 
+         if matches!(overview, OverviewMode::None) {
++            let visible_zone = self
++                .scrolling
++                .is_scrolling()
++                .then(|| layer_map_for_output(&self.output).non_exclusive_zone().as_local());
+             for (mapped, geo) in self.mapped() {
++                if let Some(zone) = visible_zone
++                    && !zone.contains(location)
++                {
++                    continue;
++                }
+                 // Tiled windows are rendered cropped to their tile (`geo`), so input must be bound to the tile as well
+                 if !geo.contains(location) {
+                     continue;
+@@ -3277,6 +3931,10 @@
+                 }
+             }
+ 
++            if self.scrolling.is_scrolling() {
++                return None;
++            }
++
+             let (_, inner) = self.gaps();
+             let mut result = None;
+             let mut fork = None;
+@@ -3413,7 +4071,8 @@
+                     InsertBehavior::AsRoot,
+                 )
+                 .unwrap();
+-                let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++                let output = self.output.clone();
++                let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+                 self.queue.push_tree(tree, ANIMATION_DURATION, blocker);
+             }
+             return;
+@@ -3782,17 +4441,19 @@
+             _ => false,
+         };
+ 
++        *instant = None;
++        *old_target_zone = target_zone;
++
+         if removed || added {
+-            let blocker = TilingLayout::update_positions(&self.output, &mut tree, gaps);
++            let output = self.output.clone();
++            let blocker = self.update_positions_for_mode(&output, &mut tree, gaps);
+             self.queue.push_tree(tree, duration, blocker);
+         }
+-
+-        *instant = None;
+-        *old_target_zone = target_zone;
+     }
+ 
+     pub fn mapped(&self) -> impl Iterator<Item = (&CosmicMapped, Rectangle<i32, Local>)> {
+         let tree = &self.queue.trees.back().unwrap().0;
++        let cam_offset = self.scrolling.camera_offset();
+         let iter = tree.root_node_id().map(|root| {
+             tree.traverse_pre_order(root)
+                 .unwrap()
+@@ -3801,12 +4462,16 @@
+                     Data::Mapped { mapped, .. } => mapped.is_activated(false),
+                     _ => unreachable!(),
+                 })
+-                .map(|node| match node.data() {
++                .map(move |node| match node.data() {
+                     Data::Mapped {
+                         mapped,
+                         last_geometry,
+                         ..
+-                    } => (mapped, *last_geometry),
++                    } => {
++                        let mut geo = *last_geometry;
++                        geo.loc.x -= cam_offset;
++                        (mapped, geo)
++                    }
+                     _ => unreachable!(),
+                 })
+                 .chain(
+@@ -3817,12 +4482,16 @@
+                             Data::Mapped { mapped, .. } => !mapped.is_activated(false),
+                             _ => unreachable!(),
+                         })
+-                        .map(|node| match node.data() {
++                        .map(move |node| match node.data() {
+                             Data::Mapped {
+                                 mapped,
+                                 last_geometry,
+                                 ..
+-                            } => (mapped, *last_geometry),
++                            } => {
++                                let mut geo = *last_geometry;
++                                geo.loc.x -= cam_offset;
++                                (mapped, geo)
++                            }
+                             _ => unreachable!(),
+                         }),
+                 )
+@@ -3872,7 +4541,8 @@
+         };
+         TilingLayout::merge_trees(src, &mut dst, orientation);
+ 
+-        let blocker = TilingLayout::update_positions(&self.output, &mut dst, gaps);
++        let output = self.output.clone();
++        let blocker = self.update_positions_for_mode(&output, &mut dst, gaps);
+         self.queue.push_tree(dst, ANIMATION_DURATION, blocker);
+     }
+ 
+@@ -3936,6 +4606,13 @@
+         CosmicStackRenderElement<R>: RenderElement<R>,
+     {
+         let output_scale = self.output.current_scale().fractional_scale();
++        let camera_offset = self.scrolling.camera_offset();
++        let clip_x = self.scrolling.is_scrolling().then(|| {
++            (
++                non_exclusive_zone.loc.x - 64,
++                non_exclusive_zone.loc.x + non_exclusive_zone.size.w + 64,
++            )
++        });
+ 
+         let (target_tree, duration, _) = if self.queue.animation_start.is_some() {
+             self.queue
+@@ -4013,6 +4690,8 @@
+                 percentage,
+                 indicator_thickness,
+                 swap_desc.is_some(),
++                camera_offset,
++                clip_x,
+                 theme,
+                 scanout_node,
+                 push,
+@@ -4073,6 +4752,8 @@
+             swap_desc.clone(),
+             &self.swapping_stack_surface_id,
+             &self.backdrop_id,
++            camera_offset,
++            clip_x,
+             theme,
+             scanout_node,
+             push,
+@@ -4102,6 +4783,13 @@
+         CosmicStackRenderElement<R>: RenderElement<R>,
+     {
+         let output_scale = self.output.current_scale().fractional_scale();
++        let camera_offset = self.scrolling.camera_offset();
++        let clip_x = self.scrolling.is_scrolling().then(|| {
++            (
++                non_exclusive_zone.loc.x - 64,
++                non_exclusive_zone.loc.x + non_exclusive_zone.size.w + 64,
++            )
++        });
+ 
+         let (target_tree, duration, _) = if self.queue.animation_start.is_some() {
+             self.queue
+@@ -4169,6 +4857,8 @@
+                 output_scale,
+                 percentage,
+                 swap_desc.is_some(),
++                camera_offset,
++                clip_x,
+                 scanout_node,
+                 push,
+             );
+@@ -4210,6 +4900,8 @@
+             percentage,
+             overview,
+             swap_desc.clone(),
++            camera_offset,
++            clip_x,
+             scanout_node,
+             push,
+         );
+@@ -4887,6 +5579,8 @@
+     output_scale: f64,
+     percentage: f32,
+     is_swap_mode: bool,
++    camera_offset: i32,
++    clip_x: Option<(i32, i32)>,
+     scanout_node: Option<DrmNode>,
+     push: &mut dyn FnMut(CosmicMappedRenderElement<R>),
+ ) where
+@@ -4903,6 +5597,8 @@
+         output_scale,
+         percentage,
+         is_swap_mode,
++        camera_offset,
++        clip_x,
+         |mapped, elem_geometry, geo, alpha, _| {
+             mapped.push_popup_render_elements(
+                 renderer,
+@@ -4925,6 +5621,8 @@
+     percentage: f32,
+     indicator_thickness: u8,
+     is_swap_mode: bool,
++    camera_offset: i32,
++    clip_x: Option<(i32, i32)>,
+     theme: &cosmic::theme::CosmicTheme,
+     scanout_node: Option<DrmNode>,
+     push: &mut dyn FnMut(CosmicMappedRenderElement<R>),
+@@ -4973,6 +5671,8 @@
+         output_scale,
+         percentage,
+         is_swap_mode,
++        camera_offset,
++        clip_x,
+         |mapped, elem_geometry, geo, alpha, is_minimizing| {
+             let radius = mapped.corner_radius(geo.size.as_logical(), indicator_thickness);
+             if is_minimizing && indicator_thickness > 0 {
+@@ -5036,6 +5736,8 @@
+     output_scale: f64,
+     percentage: f32,
+     is_swap_mode: bool,
++    camera_offset: i32,
++    clip_x: Option<(i32, i32)>,
+     mut processor: impl FnMut(&CosmicMapped, Rectangle<i32, Physical>, Rectangle<i32, Local>, f32, bool),
+ ) {
+     if let Some(root) = reference_tree.root_node_id() {
+@@ -5088,7 +5790,7 @@
+                 let (scale, offset) = scaled_geo
+                     .map(|adapted_geo| scale_to_center(original_geo, &adapted_geo))
+                     .unwrap_or_else(|| (1.0, (0, 0).into()));
+-                let geo = scaled_geo
++                let mut geo = scaled_geo
+                     .map(|adapted_geo| {
+                         Rectangle::new(
+                             adapted_geo.loc + offset,
+@@ -5096,6 +5798,12 @@
+                         )
+                     })
+                     .unwrap_or(*original_geo);
++                geo.loc.x -= camera_offset;
++                if let Some((min_x, max_x)) = clip_x
++                    && (geo.loc.x + geo.size.w < min_x || geo.loc.x > max_x)
++                {
++                    return;
++                }
+ 
+                 let alpha = if minimize_geo.is_some() {
+                     1.0 - ((percentage - 0.5).max(0.0) * 2.0)
+@@ -5121,6 +5829,8 @@
+     percentage: f32,
+     overview: (OverviewMode, Option<(SwapIndicator, Option<&Tree<Data>>)>),
+     swap_desc: Option<NodeDesc>,
++    camera_offset: i32,
++    clip_x: Option<(i32, i32)>,
+     scanout_node: Option<DrmNode>,
+     push: &mut dyn FnMut(CosmicMappedRenderElement<R>),
+ ) where
+@@ -5146,6 +5856,8 @@
+         percentage,
+         swap_tree,
+         swap_desc.as_ref(),
++        camera_offset,
++        clip_x,
+         |_node_id, data, geo, _original_geo, alpha, _| {
+             if let Data::Mapped { mapped, .. } = data {
+                 let elem_geometry = mapped.geometry().to_physical_precise_round(output_scale);
+@@ -5183,6 +5895,8 @@
+     swap_desc: Option<NodeDesc>,
+     swapping_stack_surface_id: &Id,
+     backdrop_id: &Id,
++    camera_offset: i32,
++    clip_x: Option<(i32, i32)>,
+     theme: &cosmic::theme::CosmicTheme,
+     scanout_node: Option<DrmNode>,
+     push: &mut dyn FnMut(CosmicMappedRenderElement<R>),
+@@ -5348,6 +6062,8 @@
+         percentage,
+         swap_tree,
+         swap_desc.as_ref(),
++        camera_offset,
++        clip_x,
+         |node_id, data, geo, original_geo, alpha, animating| {
+             if swap_desc.as_ref().map(|desc| &desc.node) == Some(&node_id)
+                 || focused.as_ref() == Some(&node_id)
+@@ -5658,6 +6374,8 @@
+     percentage: f32,
+     swap_tree: Option<&Tree<Data>>,
+     swap_desc: Option<&NodeDesc>,
++    camera_offset: i32,
++    clip_x: Option<(i32, i32)>,
+     mut processor: impl FnMut(NodeId, &Data, Rectangle<i32, Local>, &Rectangle<i32, Local>, f32, bool),
+ ) {
+     let old_geometries = old_geometries.unwrap_or_default();
+@@ -5754,7 +6472,7 @@
+                 })
+                 .unwrap_or(*original_geo);
+ 
+-            let (geo, alpha, animating) = if let Some((old_geo, alpha)) = old_geo.filter(|_| {
++            let (mut geo, alpha, animating) = if let Some((old_geo, alpha)) = old_geo.filter(|_| {
+                 swap_desc.is_none_or(|desc| desc.node != node_id && desc.stack_window.is_none())
+             }) {
+                 (
+@@ -5787,6 +6505,14 @@
+             {
+                 return;
+             }
++            if data.is_mapped(None) {
++                geo.loc.x -= camera_offset;
++                if let Some((min_x, max_x)) = clip_x
++                    && (geo.loc.x + geo.size.w < min_x || geo.loc.x > max_x)
++                {
++                    return;
++                }
++            }
+             processor(node_id, data, geo, original_geo, alpha, animating)
+         });
+ }
+diff --git a/src/shell/layout/tiling/scrolling.rs b/src/shell/layout/tiling/scrolling.rs
+--- a/src/shell/layout/tiling/scrolling.rs	1970-01-01 05:30:00.000000000 +0530
++++ b/src/shell/layout/tiling/scrolling.rs	2027-01-01 03:45:35.963697615 +0530
+@@ -0,0 +1,1623 @@
++// SPDX-License-Identifier: GPL-3.0-only
++
++use crate::{
++    backend::render::animations::spring::{Spring, SpringParams},
++    input::gestures::RubberBand,
++    utils::geometry::Local,
++};
++use id_tree::NodeId;
++use serde::{Deserialize, Serialize};
++use smithay::utils::{Point, Rectangle, Size};
++use std::time::{Duration, Instant};
++
++/// Minimum logical width of a column in pixels.
++pub const MIN_COLUMN_WIDTH: i32 = 160;
++/// Minimum proportion of usable viewport width a column can be resized to.
++pub const MIN_COLUMN_PROPORTION: f32 = 0.15;
++/// Maximum proportion of usable viewport width a column can take.
++pub const MAX_COLUMN_PROPORTION: f32 = 1.0;
++/// Minimum logical height of a vertically stacked window inside a column.
++pub const MIN_ROW_HEIGHT: i32 = 120;
++/// Touchpad deceleration constant matching Niri / COSMIC gestures.
++const SCROLL_DECELERATION: f64 = 0.996;
++/// Spring parameters for crisp critically-damped camera gliding (Niri defaults).
++const CAMERA_SPRING_DAMPING_RATIO: f64 = 1.0;
++const CAMERA_SPRING_STIFFNESS: f64 = 800.0;
++const CAMERA_SPRING_EPSILON: f64 = 0.0005;
++
++/// Per-workspace tiling layout style.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++pub enum TilingMode {
++    #[default]
++    Grid,
++    Scrolling,
++}
++
++/// Camera centering policy when focusing columns in Scrolling mode.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++pub enum CenterFocusedColumn {
++    /// Scroll the minimum distance needed to bring the column fully into view.
++    Never,
++    /// If the newly focused column and the previous column overflow the viewport
++    /// together, center the focused column; otherwise scroll minimally so both stay visible.
++    #[default]
++    OnOverflow,
++    /// Always center the focused column in the viewport.
++    Always,
++}
++
++/// Configuration for scrollable tiling read from `com.system76.CosmicComp/v1/scrolling_tiling`.
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++#[serde(default)]
++pub struct ScrollingConfig {
++    /// Default width proportion for newly opened columns (0.15..=1.0).
++    pub default_column_width: f32,
++    /// Presets cycled by `cosmic-scroll:cycle-width`.
++    pub preset_column_widths: Vec<f32>,
++    /// Camera centering policy on column focus changes.
++    pub center_focused_column: CenterFocusedColumn,
++    /// Center a single column horizontally when it is narrower than the viewport.
++    pub always_center_single_column: bool,
++}
++
++impl Default for ScrollingConfig {
++    fn default() -> Self {
++        Self {
++            default_column_width: 0.5,
++            preset_column_widths: vec![1.0 / 3.0, 0.5, 2.0 / 3.0],
++            center_focused_column: CenterFocusedColumn::OnOverflow,
++            always_center_single_column: true,
++        }
++    }
++}
++
++impl ScrollingConfig {
++    pub fn sanitized(mut self) -> Self {
++        self.default_column_width = self
++            .default_column_width
++            .clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION);
++        self.preset_column_widths.retain(|w| w.is_finite() && *w >= MIN_COLUMN_PROPORTION && *w <= MAX_COLUMN_PROPORTION);
++        if self.preset_column_widths.is_empty() {
++            self.preset_column_widths = vec![1.0 / 3.0, 0.5, 2.0 / 3.0];
++        }
++        self
++    }
++}
++
++/// One window inside a vertical scrolling column.
++#[derive(Debug, Clone)]
++pub struct ScrollWindow {
++    pub node_id: NodeId,
++    pub height_weight: f32,
++}
++
++/// One vertical column on the infinite horizontal strip.
++#[derive(Debug, Clone)]
++pub struct ScrollColumn {
++    pub width_proportion: f32,
++    /// Saved proportion before toggling column maximize (`1.0`).
++    pub saved_proportion: Option<f32>,
++    pub windows: Vec<ScrollWindow>,
++}
++
++impl ScrollColumn {
++    pub fn new(node_id: NodeId, width_proportion: f32) -> Self {
++        Self {
++            width_proportion: width_proportion.clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION),
++            saved_proportion: None,
++            windows: vec![ScrollWindow {
++                node_id,
++                height_weight: 1.0,
++            }],
++        }
++    }
++}
++
++#[derive(Debug, Clone)]
++struct CameraAnim {
++    spring: Spring,
++    start: Instant,
++    duration: Duration,
++}
++
++#[derive(Debug, Clone)]
++struct GestureScroll {
++    raw_camera_x: f64,
++    usable_w: i32,
++    inner_gap: i32,
++    rubber_band: RubberBand,
++}
++
++/// Result of moving a window/column in scrolling mode.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum ScrollMoveOutcome {
++    /// Column or window was reordered or expelled within the strip.
++    Moved,
++    /// Already at the edge of the strip (caller may propagate across monitors).
++    AtEdge,
++}
++
++/// Saved scrolling column/row metadata captured on `TilingLayout::unmap` so
++/// fullscreen exit, unminimize, and cross-workspace moves restore exact width,
++/// maximize state, strip position, and vertical column membership.
++#[derive(Debug, Clone)]
++pub struct ScrollRestoreState {
++    /// Original column index (`None` for cross-workspace moves where only width carries over).
++    pub col_idx: Option<usize>,
++    /// Original row index within the column.
++    pub row_idx: usize,
++    /// Column width proportion (e.g. `1.0` when column-maximized, `2/3`, `0.5`, custom).
++    pub width_proportion: f32,
++    /// Saved pre-maximize proportion so toggling maximize after unfullscreen still restores it.
++    pub saved_proportion: Option<f32>,
++    /// Vertical height weight within a multi-window column.
++    pub height_weight: f32,
++    /// Another window still alive in the same vertical column (to re-join on restore).
++    pub col_peer: Option<NodeId>,
++    /// Neighboring column's node on the left (for stable strip ordering on restore).
++    pub left_col_anchor: Option<NodeId>,
++}
++
++impl ScrollRestoreState {
++    /// Strip workspace-local node anchors & indices while preserving column width and
++    /// pre-maximize memory for moving a window to another Scrolling workspace.
++    pub fn width_only(&self) -> Self {
++        Self {
++            col_idx: None,
++            row_idx: 0,
++            width_proportion: self.width_proportion,
++            saved_proportion: self.saved_proportion,
++            height_weight: 1.0,
++            col_peer: None,
++            left_col_anchor: None,
++        }
++    }
++}
++
++/// Per-workspace scrollable tiling state stored inside `TilingLayout`.
++#[derive(Debug, Clone)]
++pub struct ScrollingState {
++    pub mode: TilingMode,
++    pub config: ScrollingConfig,
++    pub columns: Vec<ScrollColumn>,
++    pub focused_col: usize,
++    pub focused_row: usize,
++    camera_x: f64,
++    camera_target: f64,
++    camera_anim: Option<CameraAnim>,
++    gesture: Option<GestureScroll>,
++    /// Last computed usable viewport rect (non_exclusive_zone inset by outer gap).
++    last_usable_zone: Rectangle<i32, Local>,
++    last_inner_gap: i32,
++    /// When true, the next layout pass snaps camera directly to target (prevents initial
++    /// first-window drift when `last_usable_zone` updates from placeholder to real output width).
++    pending_snap: bool,
++}
++
++impl Default for ScrollingState {
++    fn default() -> Self {
++        Self::new(TilingMode::Grid, ScrollingConfig::default())
++    }
++}
++
++impl ScrollingState {
++    pub fn new(mode: TilingMode, config: ScrollingConfig) -> Self {
++        Self {
++            mode,
++            config: config.sanitized(),
++            columns: Vec::new(),
++            focused_col: 0,
++            focused_row: 0,
++            camera_x: 0.0,
++            camera_target: 0.0,
++            camera_anim: None,
++            gesture: None,
++            last_usable_zone: Rectangle::from_size((1920, 1080).into()),
++            last_inner_gap: 8,
++            pending_snap: true,
++        }
++    }
++
++    pub fn is_scrolling(&self) -> bool {
++        self.mode == TilingMode::Scrolling
++    }
++
++    /// Current camera X offset in logical pixels for rendering and hit-testing.
++    /// Always `0` in `Grid` mode.
++    pub fn camera_offset(&self) -> i32 {
++        if !self.is_scrolling() {
++            return 0;
++        }
++        self.current_camera_x().round() as i32
++    }
++
++    /// Continuous camera X position in logical pixels.
++    pub fn current_camera_x(&self) -> f64 {
++        if let Some(anim) = &self.camera_anim {
++            let elapsed = Instant::now().saturating_duration_since(anim.start);
++            if elapsed >= anim.duration {
++                anim.spring.to
++            } else {
++                anim.spring.value_at(elapsed)
++            }
++        } else {
++            self.camera_x
++        }
++    }
++
++    pub fn is_animating(&self) -> bool {
++        self.is_scrolling() && (self.camera_anim.is_some() || self.gesture.is_some())
++    }
++
++    /// Advances the camera spring animation. Returns `true` on the frame it settles.
++    pub fn update_animation(&mut self) -> bool {
++        if let Some(anim) = &self.camera_anim {
++            let elapsed = Instant::now().saturating_duration_since(anim.start);
++            if elapsed >= anim.duration {
++                self.camera_x = anim.spring.to;
++                self.camera_target = anim.spring.to;
++                self.camera_anim = None;
++                return true;
++            } else {
++                self.camera_x = anim.spring.value_at(elapsed);
++            }
++        }
++        false
++    }
++
++    /// Smoothly animate camera from current position to `target`.
++    pub fn animate_camera_to(&mut self, target: f64, initial_velocity: f64) {
++        let current = self.current_camera_x();
++        self.camera_target = target;
++        if (target - current).abs() < 0.5 && initial_velocity.abs() < 1.0 {
++            self.camera_x = target;
++            self.camera_anim = None;
++            return;
++        }
++        let spring = Spring {
++            from: current,
++            to: target,
++            initial_velocity,
++            params: SpringParams::new(
++                CAMERA_SPRING_DAMPING_RATIO,
++                CAMERA_SPRING_STIFFNESS,
++                CAMERA_SPRING_EPSILON,
++            ),
++        };
++        let duration = spring.duration().min(Duration::from_millis(600));
++        if duration.is_zero() {
++            self.camera_x = target;
++            self.camera_anim = None;
++        } else {
++            self.camera_x = current;
++            self.camera_anim = Some(CameraAnim {
++                spring,
++                start: Instant::now(),
++                duration,
++            });
++        }
++    }
++
++    /// Snap camera immediately without animation.
++    pub fn snap_camera_to(&mut self, target: f64) {
++        self.camera_x = target;
++        self.camera_target = target;
++        self.camera_anim = None;
++    }
++
++    /// Exact gap-aware column pixel width so N columns of 1/N + (N-1) inner gaps == usable_w.
++    pub fn column_pixel_width(proportion: f32, usable_w: i32, inner_gap: i32) -> i32 {
++        let usable_w = usable_w.max(MIN_COLUMN_WIDTH);
++        let p = proportion.clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION);
++        let raw = ((usable_w as f32 + inner_gap as f32) * p - inner_gap as f32).round() as i32;
++        raw.clamp(MIN_COLUMN_WIDTH.min(usable_w), usable_w)
++    }
++
++    /// Compute `(col_x, col_width)` in strip space (starting at 0) for each column, plus total width.
++    pub fn column_spans(&self, usable_w: i32, inner_gap: i32) -> (Vec<(i32, i32)>, i32) {
++        let mut spans = Vec::with_capacity(self.columns.len());
++        let mut x = 0i32;
++        for (idx, col) in self.columns.iter().enumerate() {
++            let w = Self::column_pixel_width(col.width_proportion, usable_w, inner_gap);
++            spans.push((x, w));
++            x += w;
++            if idx + 1 < self.columns.len() {
++                x += inner_gap;
++            }
++        }
++        (spans, x)
++    }
++
++    /// Compute vertical `(y_offset, height)` spans inside a column, summing exactly to `usable_h`.
++    pub fn row_spans(windows: &[ScrollWindow], usable_h: i32, inner_gap: i32) -> Vec<(i32, i32)> {
++        let count = windows.len();
++        if count == 0 {
++            return Vec::new();
++        }
++        if count == 1 {
++            return vec![(0, usable_h.max(1))];
++        }
++        let total_gaps = inner_gap * (count as i32 - 1);
++        let avail = (usable_h - total_gaps).max(count as i32);
++        let weight_sum: f32 = windows
++            .iter()
++            .map(|w| w.height_weight.max(0.05))
++            .sum();
++
++        let mut spans = Vec::with_capacity(count);
++        let mut used = 0i32;
++        let mut y = 0i32;
++        for (i, w) in windows.iter().enumerate() {
++            let h = if i + 1 == count {
++                (avail - used).max(1)
++            } else {
++                let frac = w.height_weight.max(0.05) / weight_sum;
++                let max_for_this = (avail - used - (count - 1 - i) as i32).max(1);
++                ((avail as f32 * frac).round() as i32).clamp(1, max_for_this)
++            };
++            spans.push((y, h));
++            used += h;
++            y += h + inner_gap;
++        }
++        spans
++    }
++
++    /// Computes strip-space rectangles for every window `(NodeId, Rectangle<i32, Local>)`.
++    /// Strip origin X is `usable_zone.loc.x`, so screen X is `rect.loc.x - camera_offset()`.
++    pub fn compute_geometries(
++        &mut self,
++        usable_zone: Rectangle<i32, Local>,
++        inner_gap: i32,
++    ) -> Vec<(NodeId, Rectangle<i32, Local>)> {
++        self.last_usable_zone = usable_zone;
++        self.last_inner_gap = inner_gap;
++
++        let (col_spans, _total_w) = self.column_spans(usable_zone.size.w, inner_gap);
++        let mut out = Vec::new();
++        for (col, (col_x, col_w)) in self.columns.iter().zip(col_spans.iter()) {
++            let rows = Self::row_spans(&col.windows, usable_zone.size.h, inner_gap);
++            for (win, (row_y, row_h)) in col.windows.iter().zip(rows.iter()) {
++                let rect = Rectangle::new(
++                    Point::from((usable_zone.loc.x + *col_x, usable_zone.loc.y + *row_y)),
++                    Size::from((*col_w, *row_h)),
++                );
++                out.push((win.node_id.clone(), rect));
++            }
++        }
++        out
++    }
++
++    /// Compute valid `[min_cam, max_cam]` bounds for the strip camera.
++    pub fn camera_bounds(&self, usable_w: i32, inner_gap: i32) -> (f64, f64) {
++        let (spans, total_w) = self.column_spans(usable_w, inner_gap);
++        if spans.is_empty() {
++            return (0.0, 0.0);
++        }
++        if spans.len() == 1 {
++            let col_w = spans[0].1;
++            if self.config.always_center_single_column && col_w < usable_w {
++                let centered = -((usable_w - col_w) as f64) / 2.0;
++                return (centered, centered);
++            }
++            return (0.0, 0.0);
++        }
++        let max_cam = (total_w - usable_w).max(0) as f64;
++        if self.config.center_focused_column == CenterFocusedColumn::Always {
++            let first_pad = ((usable_w - spans[0].1).max(0) as f64) / 2.0;
++            let last_pad = ((usable_w - spans.last().unwrap().1).max(0) as f64) / 2.0;
++            (-first_pad, max_cam + last_pad)
++        } else {
++            (0.0, max_cam)
++        }
++    }
++
++    /// Compute ideal camera target to bring `target_col` into view, given `prev_col`.
++    pub fn compute_camera_target(
++        &self,
++        target_col: usize,
++        prev_col: Option<usize>,
++        usable_w: i32,
++        inner_gap: i32,
++    ) -> f64 {
++        let (spans, total_w) = self.column_spans(usable_w, inner_gap);
++        if spans.is_empty() {
++            return 0.0;
++        }
++        let target_col = target_col.min(spans.len() - 1);
++        let (col_x, col_w) = spans[target_col];
++        let col_left = col_x as f64;
++        let col_right = (col_x + col_w) as f64;
++        let view_w = usable_w as f64;
++
++        // Single column special-case (Niri default: dead center if narrower than screen).
++        if spans.len() == 1 {
++            if self.config.always_center_single_column && col_w < usable_w {
++                return -(view_w - col_w as f64) / 2.0;
++            }
++            return 0.0;
++        }
++
++        // Everything fits on screen without scrolling unless Always centering.
++        if total_w <= usable_w && self.config.center_focused_column != CenterFocusedColumn::Always {
++            return 0.0;
++        }
++
++        let (min_cam, max_cam) = self.camera_bounds(usable_w, inner_gap);
++        let centered = (col_left + col_w as f64 / 2.0 - view_w / 2.0).clamp(min_cam, max_cam);
++
++        match self.config.center_focused_column {
++            CenterFocusedColumn::Always => centered,
++            CenterFocusedColumn::Never => {
++                let cur = self.camera_target.clamp(min_cam, max_cam);
++                if col_left < cur {
++                    col_left.clamp(min_cam, max_cam)
++                } else if col_right > cur + view_w {
++                    (col_right - view_w).clamp(min_cam, max_cam)
++                } else {
++                    cur
++                }
++            }
++            CenterFocusedColumn::OnOverflow => {
++                let cur = self.camera_target.clamp(min_cam, max_cam);
++                // Already completely visible in viewport -> don't disturb camera.
++                if col_left >= cur - 0.5 && col_right <= cur + view_w + 0.5 {
++                    return cur;
++                }
++                // Check if target column + previous column fit side-by-side without overflow.
++                if let Some(prev) = prev_col.filter(|&p| p < spans.len() && p != target_col) {
++                    let (prev_x, prev_w) = spans[prev];
++                    let combined_left = col_x.min(prev_x) as f64;
++                    let combined_right = (col_x + col_w).max(prev_x + prev_w) as f64;
++                    if combined_right - combined_left <= view_w + 0.5 {
++                        // Fit both cleanly!
++                        return if col_left < cur {
++                            col_left.clamp(min_cam, max_cam)
++                        } else {
++                            (col_right - view_w).clamp(min_cam, max_cam)
++                        };
++                    }
++                }
++                // Overflowed -> center the focused column!
++                if col_w >= usable_w {
++                    col_left.clamp(min_cam, max_cam)
++                } else {
++                    centered
++                }
++            }
++        }
++    }
++
++    /// Find `(col_idx, row_idx)` for a `NodeId`.
++    pub fn find_node(&self, node_id: &NodeId) -> Option<(usize, usize)> {
++        for (ci, col) in self.columns.iter().enumerate() {
++            for (ri, win) in col.windows.iter().enumerate() {
++                if &win.node_id == node_id {
++                    return Some((ci, ri));
++                }
++            }
++        }
++        None
++    }
++
++    /// Number of vertically stacked windows in the column containing `node_id`.
++    pub fn column_len_for_node(&self, node_id: &NodeId) -> usize {
++        self.find_node(node_id)
++            .map(|(ci, _)| self.columns[ci].windows.len())
++            .unwrap_or(0)
++    }
++
++    /// Snapshot scrolling column/row metadata before a window is unmapped (fullscreen/minimize/move).
++    pub fn capture_restore_state(&self, node_id: &NodeId) -> Option<ScrollRestoreState> {
++        let (ci, ri) = self.find_node(node_id)?;
++        let col = &self.columns[ci];
++        let win = &col.windows[ri];
++        let col_peer = if col.windows.len() > 1 {
++            if ri > 0 {
++                Some(col.windows[ri - 1].node_id.clone())
++            } else {
++                Some(col.windows[1].node_id.clone())
++            }
++        } else {
++            None
++        };
++        let left_col_anchor = if ci > 0 {
++            self.columns[ci - 1].windows.first().map(|w| w.node_id.clone())
++        } else {
++            None
++        };
++        Some(ScrollRestoreState {
++            col_idx: Some(ci),
++            row_idx: ri,
++            width_proportion: col.width_proportion,
++            saved_proportion: col.saved_proportion,
++            height_weight: win.height_weight,
++            col_peer,
++            left_col_anchor,
++        })
++    }
++
++    /// Restore a previously unmapped window into its original column/row, strip position,
++    /// width proportion, and pre-maximize memory (or insert next to `after_node` with preserved
++    /// width for cross-workspace moves).
++    pub fn restore_node(
++        &mut self,
++        node_id: NodeId,
++        restore: ScrollRestoreState,
++        after_node: Option<&NodeId>,
++    ) -> (usize, usize) {
++        // 1. If a peer from the original vertical column is still present, re-join that column.
++        if let Some(peer) = &restore.col_peer
++            && let Some((peer_ci, _)) = self.find_node(peer)
++        {
++            let col = &mut self.columns[peer_ci];
++            let insert_ri = restore.row_idx.min(col.windows.len());
++            col.windows.insert(
++                insert_ri,
++                ScrollWindow {
++                    node_id,
++                    height_weight: restore.height_weight.max(0.05),
++                },
++            );
++            self.focused_col = peer_ci;
++            self.focused_row = insert_ri;
++            let target = self.compute_camera_target(
++                peer_ci,
++                None,
++                self.last_usable_zone.size.w,
++                self.last_inner_gap,
++            );
++            self.animate_camera_to(target, 0.0);
++            return (peer_ci, insert_ri);
++        }
++
++        // 2. Otherwise restore as its own column with preserved width & pre-maximize memory.
++        let prev_col = if self.columns.is_empty() {
++            None
++        } else {
++            Some(self.focused_col.min(self.columns.len() - 1))
++        };
++        let insert_idx = if self.columns.is_empty() {
++            0
++        } else if let Some(anchor) = &restore.left_col_anchor
++            && let Some((anchor_ci, _)) = self.find_node(anchor)
++        {
++            (anchor_ci + 1).min(self.columns.len())
++        } else if let Some(col_idx) = restore.col_idx {
++            col_idx.min(self.columns.len())
++        } else if let Some((ci, _)) = after_node.and_then(|id| self.find_node(id)) {
++            (ci + 1).min(self.columns.len())
++        } else {
++            (self.focused_col + 1).min(self.columns.len())
++        };
++
++        let mut col = ScrollColumn::new(node_id, restore.width_proportion);
++        col.saved_proportion = restore
++            .saved_proportion
++            .map(|p| p.clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION));
++        self.columns.insert(insert_idx, col);
++        self.focused_col = insert_idx;
++        self.focused_row = 0;
++
++        let target = self.compute_camera_target(
++            insert_idx,
++            prev_col,
++            self.last_usable_zone.size.w,
++            self.last_inner_gap,
++        );
++        if self.columns.len() == 1 {
++            self.pending_snap = true;
++            self.snap_camera_to(target);
++        } else {
++            self.animate_camera_to(target, 0.0);
++        }
++        (insert_idx, 0)
++    }
++
++    /// Insert a new window as a new column immediately to the right of `after_node`
++    /// (or after `focused_col`, or at 0 if empty). Returns `(col_idx, row_idx)`.
++    pub fn insert_column(
++        &mut self,
++        node_id: NodeId,
++        after_node: Option<&NodeId>,
++    ) -> (usize, usize) {
++        let insert_idx = if self.columns.is_empty() {
++            0
++        } else if let Some((ci, _)) = after_node.and_then(|id| self.find_node(id)) {
++            (ci + 1).min(self.columns.len())
++        } else {
++            (self.focused_col + 1).min(self.columns.len())
++        };
++        let prev_col = if self.columns.is_empty() {
++            None
++        } else {
++            Some(self.focused_col.min(self.columns.len() - 1))
++        };
++        self.columns
++            .insert(insert_idx, ScrollColumn::new(node_id, self.config.default_column_width));
++        self.focused_col = insert_idx;
++        self.focused_row = 0;
++
++        let target = self.compute_camera_target(
++            insert_idx,
++            prev_col,
++            self.last_usable_zone.size.w,
++            self.last_inner_gap,
++        );
++        if self.columns.len() == 1 {
++            self.pending_snap = true;
++            self.snap_camera_to(target);
++        } else {
++            self.animate_camera_to(target, 0.0);
++        }
++        (insert_idx, 0)
++    }
++
++    /// Remove a window by `NodeId`, cleaning up empty columns and re-clamping camera.
++    pub fn remove_node(&mut self, node_id: &NodeId) -> bool {
++        let Some((ci, ri)) = self.find_node(node_id) else {
++            return false;
++        };
++        self.columns[ci].windows.remove(ri);
++        if self.columns[ci].windows.is_empty() {
++            self.columns.remove(ci);
++            if self.columns.is_empty() {
++                self.focused_col = 0;
++                self.focused_row = 0;
++                self.snap_camera_to(0.0);
++                return true;
++            }
++            if ci < self.focused_col {
++                self.focused_col -= 1;
++            } else if self.focused_col >= self.columns.len() {
++                self.focused_col = self.columns.len().saturating_sub(1);
++            }
++            self.focused_row = self
++                .focused_row
++                .min(self.columns[self.focused_col].windows.len().saturating_sub(1));
++        } else if ci == self.focused_col {
++            if ri < self.focused_row {
++                self.focused_row -= 1;
++            } else {
++                self.focused_row = self
++                    .focused_row
++                    .min(self.columns[ci].windows.len().saturating_sub(1));
++            }
++        }
++
++        let target = self.compute_camera_target(
++            self.focused_col,
++            None,
++            self.last_usable_zone.size.w,
++            self.last_inner_gap,
++        );
++        self.animate_camera_to(target, 0.0);
++        true
++    }
++
++    /// Replace a `NodeId` in place (e.g. when stacking/unstacking replaces a node).
++    pub fn replace_node_id(&mut self, old_id: &NodeId, new_id: NodeId) -> bool {
++        if let Some((ci, ri)) = self.find_node(old_id) {
++            self.columns[ci].windows[ri].node_id = new_id;
++            return true;
++        }
++        false
++    }
++
++    /// Ensure `node_id` is focused and smoothly scrolled into view.
++    /// Returns `true` if the camera started animating or moved.
++    pub fn focus_node(&mut self, node_id: &NodeId) -> bool {
++        let Some((ci, ri)) = self.find_node(node_id) else {
++            return false;
++        };
++        let prev_col = Some(self.focused_col);
++        self.focused_col = ci;
++        self.focused_row = ri;
++        // Don't fight an active trackpad gesture.
++        if self.gesture.is_some() {
++            return false;
++        }
++        let target = self.compute_camera_target(
++            ci,
++            prev_col,
++            self.last_usable_zone.size.w,
++            self.last_inner_gap,
++        );
++        let moved = (target - self.current_camera_x()).abs() >= 0.5;
++        self.animate_camera_to(target, 0.0);
++        moved
++    }
++
++    /// Explicitly center the currently focused column in the viewport.
++    pub fn center_focused_column(&mut self) -> bool {
++        if self.columns.is_empty() {
++            return false;
++        }
++        let ci = self.focused_col.min(self.columns.len() - 1);
++        let (spans, _total_w) = self.column_spans(self.last_usable_zone.size.w, self.last_inner_gap);
++        let (col_x, col_w) = spans[ci];
++        let view_w = self.last_usable_zone.size.w as f64;
++        let target = col_x as f64 + col_w as f64 / 2.0 - view_w / 2.0;
++        let moved = (target - self.current_camera_x()).abs() >= 0.5;
++        self.animate_camera_to(target, 0.0);
++        moved
++    }
++
++    /// Navigate focus from `current` in a cardinal direction. Returns target `NodeId` if found.
++    pub fn neighbor_node(
++        &self,
++        current: &NodeId,
++        dx: i32,
++        dy: i32,
++    ) -> Option<NodeId> {
++        let (ci, ri) = self.find_node(current)?;
++        if dx != 0 {
++            let next_c = ci as isize + dx as isize;
++            if next_c < 0 || next_c as usize >= self.columns.len() {
++                return None;
++            }
++            let next_col = &self.columns[next_c as usize];
++            let next_r = ri.min(next_col.windows.len() - 1);
++            Some(next_col.windows[next_r].node_id.clone())
++        } else if dy != 0 {
++            let col = &self.columns[ci];
++            let next_r = ri as isize + dy as isize;
++            if next_r < 0 || next_r as usize >= col.windows.len() {
++                return None;
++            }
++            Some(col.windows[next_r as usize].node_id.clone())
++        } else {
++            None
++        }
++    }
++
++    /// Move window/column left (`dx = -1`), right (`dx = 1`), up (`dy = -1`), or down (`dy = 1`).
++    pub fn move_node(&mut self, node_id: &NodeId, dx: i32, dy: i32) -> ScrollMoveOutcome {
++        let Some((ci, ri)) = self.find_node(node_id) else {
++            return ScrollMoveOutcome::AtEdge;
++        };
++        if dx != 0 {
++            // If multi-window column, expel this window into its own adjacent column (Niri behavior).
++            if self.columns[ci].windows.len() > 1 {
++                let win = self.columns[ci].windows.remove(ri);
++                let new_ci = if dx < 0 { ci } else { ci + 1 };
++                self.columns.insert(
++                    new_ci,
++                    ScrollColumn::new(win.node_id, self.config.default_column_width),
++                );
++                self.focused_col = new_ci;
++                self.focused_row = 0;
++                let target = self.compute_camera_target(
++                    new_ci,
++                    Some(ci.min(self.columns.len() - 1)),
++                    self.last_usable_zone.size.w,
++                    self.last_inner_gap,
++                );
++                self.animate_camera_to(target, 0.0);
++                return ScrollMoveOutcome::Moved;
++            }
++            let target_c = ci as isize + dx as isize;
++            if target_c < 0 || target_c as usize >= self.columns.len() {
++                return ScrollMoveOutcome::AtEdge;
++            }
++            let target_c = target_c as usize;
++            self.columns.swap(ci, target_c);
++            self.focused_col = target_c;
++            self.focused_row = ri;
++            let target = self.compute_camera_target(
++                target_c,
++                Some(ci),
++                self.last_usable_zone.size.w,
++                self.last_inner_gap,
++            );
++            self.animate_camera_to(target, 0.0);
++            ScrollMoveOutcome::Moved
++        } else if dy != 0 {
++            let col = &mut self.columns[ci];
++            let target_r = ri as isize + dy as isize;
++            if target_r < 0 || target_r as usize >= col.windows.len() {
++                return ScrollMoveOutcome::AtEdge;
++            }
++            let target_r = target_r as usize;
++            col.windows.swap(ri, target_r);
++            self.focused_col = ci;
++            self.focused_row = target_r;
++            ScrollMoveOutcome::Moved
++        } else {
++            ScrollMoveOutcome::AtEdge
++        }
++    }
++
++    /// Consume a single-window column into an adjacent column (`dir = -1` left, `+1` right),
++    /// or expel a window out of a multi-window column into a new column in that direction.
++    pub fn consume_or_expel(&mut self, node_id: &NodeId, dir: i32) -> bool {
++        let Some((ci, ri)) = self.find_node(node_id) else {
++            return false;
++        };
++        if self.columns[ci].windows.len() > 1 {
++            // Expel into its own column on the requested side.
++            let win = self.columns[ci].windows.remove(ri);
++            let new_ci = if dir < 0 { ci } else { ci + 1 };
++            self.columns.insert(
++                new_ci,
++                ScrollColumn::new(win.node_id, self.config.default_column_width),
++            );
++            self.focused_col = new_ci;
++            self.focused_row = 0;
++        } else {
++            // Single-window column: consume into adjacent column in `dir`.
++            let target_c = ci as isize + dir as isize;
++            if target_c < 0 || target_c as usize >= self.columns.len() {
++                return false;
++            }
++            let win = self.columns.remove(ci).windows.remove(0);
++            let dest_c = if dir < 0 {
++                ci - 1
++            } else {
++                // Removing `ci` shifted `ci + 1` down to `ci`.
++                ci
++            };
++            self.columns[dest_c].windows.push(ScrollWindow {
++                node_id: win.node_id,
++                height_weight: 1.0,
++            });
++            self.focused_col = dest_c;
++            self.focused_row = self.columns[dest_c].windows.len() - 1;
++        }
++        let target = self.compute_camera_target(
++            self.focused_col,
++            None,
++            self.last_usable_zone.size.w,
++            self.last_inner_gap,
++        );
++        self.animate_camera_to(target, 0.0);
++        true
++    }
++
++    /// Cycle the column containing `node_id` through `config.preset_column_widths`.
++    pub fn cycle_column_width(&mut self, node_id: &NodeId) -> bool {
++        let Some((ci, _)) = self.find_node(node_id) else {
++            return false;
++        };
++        if self.config.preset_column_widths.is_empty() {
++            return false;
++        }
++        let current = self.columns[ci].width_proportion;
++        let next = self
++            .config
++            .preset_column_widths
++            .iter()
++            .copied()
++            .find(|&p| p > current + 0.02)
++            .unwrap_or(self.config.preset_column_widths[0]);
++        self.columns[ci].width_proportion =
++            next.clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION);
++        self.columns[ci].saved_proportion = None;
++        self.focused_col = ci;
++
++        let target = self.compute_camera_target(
++            ci,
++            None,
++            self.last_usable_zone.size.w,
++            self.last_inner_gap,
++        );
++        self.animate_camera_to(target, 0.0);
++        true
++    }
++
++    /// Toggle full-width column maximize (`1.0`) for `node_id`, restoring its previous width on toggle off.
++    pub fn toggle_maximize_column(&mut self, node_id: &NodeId) -> bool {
++        let Some((ci, _)) = self.find_node(node_id) else {
++            return false;
++        };
++        let col = &mut self.columns[ci];
++        if let Some(prev) = col.saved_proportion.take() {
++            col.width_proportion = prev.clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION);
++        } else if (col.width_proportion - 1.0).abs() < 0.01 {
++            col.width_proportion = self
++                .config
++                .default_column_width
++                .clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION);
++        } else {
++            col.saved_proportion = Some(col.width_proportion);
++            col.width_proportion = 1.0;
++        }
++        self.focused_col = ci;
++
++        let target = self.compute_camera_target(
++            ci,
++            None,
++            self.last_usable_zone.size.w,
++            self.last_inner_gap,
++        );
++        self.animate_camera_to(target, 0.0);
++        true
++    }
++
++    /// Idempotently maximize (`maximized = true`) or unmaximize (`maximized = false`) a column.
++    pub fn set_maximize_column(&mut self, node_id: &NodeId, maximized: bool) -> bool {
++        let Some((ci, _)) = self.find_node(node_id) else {
++            return false;
++        };
++        let col = &mut self.columns[ci];
++        if maximized {
++            if (col.width_proportion - 1.0).abs() < 0.01 {
++                return false;
++            }
++            col.saved_proportion = Some(col.width_proportion);
++            col.width_proportion = 1.0;
++        } else if let Some(prev) = col.saved_proportion.take() {
++            col.width_proportion = prev.clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION);
++        } else if (col.width_proportion - 1.0).abs() < 0.01 {
++            col.width_proportion = self
++                .config
++                .default_column_width
++                .clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION);
++        } else {
++            return false;
++        }
++        self.focused_col = ci;
++
++        let target = self.compute_camera_target(
++            ci,
++            None,
++            self.last_usable_zone.size.w,
++            self.last_inner_gap,
++        );
++        self.animate_camera_to(target, 0.0);
++        true
++    }
++
++    /// Returns `true` if the column containing `node_id` is currently expanded to full width (`1.0`).
++    pub fn is_column_maximized(&self, node_id: &NodeId) -> bool {
++        self.find_node(node_id)
++            .is_some_and(|(ci, _)| (self.columns[ci].width_proportion - 1.0).abs() < 0.01)
++    }
++
++    /// Step the column width proportion by `delta_prop` (e.g. `-0.1` or `+0.1`), Niri-style.
++    pub fn step_column_width(&mut self, node_id: &NodeId, delta_prop: f32) -> bool {
++        let Some((ci, _)) = self.find_node(node_id) else {
++            return false;
++        };
++        let next = (self.columns[ci].width_proportion + delta_prop)
++            .clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION);
++        if (next - self.columns[ci].width_proportion).abs() < 0.001 {
++            return false;
++        }
++        self.columns[ci].width_proportion = next;
++        self.columns[ci].saved_proportion = None;
++        self.focused_col = ci;
++
++        let target = self.compute_camera_target(
++            ci,
++            None,
++            self.last_usable_zone.size.w,
++            self.last_inner_gap,
++        );
++        self.animate_camera_to(target, 0.0);
++        true
++    }
++
++    /// Step the height of `node_id` inside a multi-window column by `delta_prop` of usable height.
++    pub fn step_row_height(&mut self, node_id: &NodeId, delta_prop: f32) -> bool {
++        let delta_px = (self.last_usable_zone.size.h as f32 * delta_prop).round() as i32;
++        if delta_px == 0 {
++            return false;
++        }
++        self.resize_row_px(node_id, delta_px, true)
++    }
++
++    /// Adjust the width of the column containing `node_id` by `delta_px` pixels.
++    pub fn resize_column_px(&mut self, node_id: &NodeId, delta_px: i32) -> bool {
++        let Some((ci, _)) = self.find_node(node_id) else {
++            return false;
++        };
++        let usable_w = self.last_usable_zone.size.w.max(MIN_COLUMN_WIDTH);
++        let cur_px = Self::column_pixel_width(
++            self.columns[ci].width_proportion,
++            usable_w,
++            self.last_inner_gap,
++        );
++        let new_px = (cur_px + delta_px).clamp(MIN_COLUMN_WIDTH.min(usable_w), usable_w);
++        let new_prop = ((new_px + self.last_inner_gap) as f32
++            / (usable_w + self.last_inner_gap) as f32)
++            .clamp(MIN_COLUMN_PROPORTION, MAX_COLUMN_PROPORTION);
++        if (new_prop - self.columns[ci].width_proportion).abs() < 0.001 {
++            return false;
++        }
++        self.columns[ci].width_proportion = new_prop;
++        self.columns[ci].saved_proportion = None;
++
++        let target = self.compute_camera_target(
++            ci,
++            None,
++            usable_w,
++            self.last_inner_gap,
++        );
++        self.animate_camera_to(target, 0.0);
++        true
++    }
++
++    /// Adjust vertical height weight of `node_id` relative to a neighbor inside its column.
++    pub fn resize_row_px(&mut self, node_id: &NodeId, delta_px: i32, downwards: bool) -> bool {
++        let Some((ci, ri)) = self.find_node(node_id) else {
++            return false;
++        };
++        let col = &mut self.columns[ci];
++        if col.windows.len() <= 1 {
++            return false;
++        }
++        let other_ri = if downwards {
++            if ri + 1 < col.windows.len() {
++                ri + 1
++            } else {
++                ri.saturating_sub(1)
++            }
++        } else if ri > 0 {
++            ri - 1
++        } else {
++            (ri + 1).min(col.windows.len() - 1)
++        };
++        if other_ri == ri {
++            return false;
++        }
++        let usable_h = self.last_usable_zone.size.h.max(MIN_ROW_HEIGHT * 2);
++        let spans = Self::row_spans(&col.windows, usable_h, self.last_inner_gap);
++        let cur_h = spans[ri].1;
++        let other_h = spans[other_ri].1;
++        let combined = cur_h + other_h;
++        let min_h = MIN_ROW_HEIGHT.min(combined / 2).max(1);
++        let new_h = (cur_h + delta_px).clamp(min_h, (combined - min_h).max(min_h));
++        let new_other = (combined - new_h).max(1);
++
++        // Normalize all weights to pixel heights for exact control.
++        for (idx, span) in spans.iter().enumerate() {
++            col.windows[idx].height_weight = span.1 as f32;
++        }
++        col.windows[ri].height_weight = new_h as f32;
++        col.windows[other_ri].height_weight = new_other as f32;
++        true
++    }
++
++    /// Begin a 1:1 3-finger horizontal trackpad scroll gesture.
++    pub fn begin_gesture(&mut self) {
++        let cur = self.current_camera_x();
++        self.camera_x = cur;
++        self.camera_target = cur;
++        self.camera_anim = None;
++        let usable_w = self.last_usable_zone.size.w.max(MIN_COLUMN_WIDTH);
++        self.gesture = Some(GestureScroll {
++            raw_camera_x: cur,
++            usable_w,
++            inner_gap: self.last_inner_gap,
++            rubber_band: RubberBand {
++                stiffness: 0.5,
++                limit: (usable_w as f64) * 0.15,
++            },
++        });
++    }
++
++    /// Update 1:1 trackpad horizontal gesture by `delta_camera_x` (positive scrolls right).
++    pub fn update_gesture(&mut self, delta_camera_x: f64) {
++        if self.gesture.is_none() {
++            self.begin_gesture();
++        }
++        let Some((usable_w, inner_gap)) = self.gesture.as_ref().map(|g| (g.usable_w, g.inner_gap))
++        else {
++            return;
++        };
++        let (min_cam, max_cam) = self.camera_bounds(usable_w, inner_gap);
++        if let Some(g) = &mut self.gesture {
++            g.raw_camera_x += delta_camera_x;
++            let clamped = g.rubber_band.clamp(min_cam, max_cam, g.raw_camera_x);
++            self.camera_x = clamped;
++            self.camera_target = clamped;
++        }
++    }
++
++    /// Finish a 1:1 trackpad horizontal gesture with `velocity_px_per_sec` (positive = scrolling right).
++    /// Returns the newly focused column's active `NodeId` (if any) so the compositor can focus it.
++    pub fn end_gesture(&mut self, velocity_px_per_sec: f64, cancelled: bool) -> Option<NodeId> {
++        let g = self.gesture.take()?;
++        if self.columns.is_empty() {
++            self.snap_camera_to(0.0);
++            return None;
++        }
++        let (spans, total_w) = self.column_spans(g.usable_w, g.inner_gap);
++        let (min_cam, max_cam) = self.camera_bounds(g.usable_w, g.inner_gap);
++
++        if cancelled {
++            let target = self.compute_camera_target(self.focused_col, None, g.usable_w, g.inner_gap);
++            self.animate_camera_to(target, 0.0);
++            return None;
++        }
++
++        // Project natural deceleration landing spot from current camera position.
++        let projected_cam =
++            (self.camera_x - velocity_px_per_sec / (1000.0 * SCROLL_DECELERATION.ln()))
++                .clamp(min_cam, max_cam);
++        let view_w = g.usable_w as f64;
++        let projected_center = projected_cam + view_w / 2.0;
++
++        // If everything fits on screen, a crisp flick still switches focus to next/prev column.
++        let target_col = if total_w <= g.usable_w {
++            if velocity_px_per_sec > 250.0 {
++                (self.focused_col + 1).min(spans.len() - 1)
++            } else if velocity_px_per_sec < -250.0 {
++                self.focused_col.saturating_sub(1)
++            } else {
++                self.focused_col.min(spans.len() - 1)
++            }
++        } else {
++            // Find the column whose center is closest to the projected viewport center.
++            spans
++                .iter()
++                .enumerate()
++                .min_by(|(_, (ax, aw)), (_, (bx, bw))| {
++                    let da = ((*ax as f64 + *aw as f64 / 2.0) - projected_center).abs();
++                    let db = ((*bx as f64 + *bw as f64 / 2.0) - projected_center).abs();
++                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
++                })
++                .map(|(idx, _)| idx)
++                .unwrap_or(0)
++        };
++
++        let prev_col = self.focused_col;
++        self.focused_col = target_col;
++        self.focused_row = self
++            .focused_row
++            .min(self.columns[target_col].windows.len().saturating_sub(1));
++
++        // Snap cleanly to either the column's ideal camera target or projected edge alignment.
++        let target_cam = if total_w <= g.usable_w {
++            self.compute_camera_target(target_col, Some(prev_col), g.usable_w, g.inner_gap)
++        } else {
++            let (col_x, col_w) = spans[target_col];
++            let col_left = col_x as f64;
++            let col_right = (col_x + col_w) as f64;
++            if self.config.center_focused_column == CenterFocusedColumn::Always {
++                (col_left + col_w as f64 / 2.0 - view_w / 2.0).clamp(min_cam, max_cam)
++            } else if col_left >= projected_cam && col_right <= projected_cam + view_w {
++                // Snap cleanly to whichever column edge sits nearest to projected_cam so the
++                // strip never stops mid-cut on a column.
++                spans
++                    .iter()
++                    .map(|(x, _)| (*x as f64).clamp(min_cam, max_cam))
++                    .chain(std::iter::once(max_cam))
++                    .min_by(|a, b| {
++                        (a - projected_cam)
++                            .abs()
++                            .partial_cmp(&(b - projected_cam).abs())
++                            .unwrap_or(std::cmp::Ordering::Equal)
++                    })
++                    .unwrap_or(projected_cam)
++            } else {
++                self.compute_camera_target(target_col, Some(prev_col), g.usable_w, g.inner_gap)
++            }
++        };
++
++        let clamped_vel = velocity_px_per_sec.clamp(-3500.0, 3500.0);
++        self.animate_camera_to(target_cam, clamped_vel);
++
++        self.columns
++            .get(target_col)
++            .and_then(|c| c.windows.get(self.focused_row))
++            .map(|w| w.node_id.clone())
++    }
++
++    /// Synchronize `columns` with the authoritative list of mapped `NodeId`s in `Tree<Data>`:
++    /// drops stale node IDs, cleans up empty columns, and appends any newly discovered nodes.
++    pub fn sync_with_nodes(&mut self, live_nodes_in_order: &[NodeId]) {
++        // Drop stale windows.
++        for col in &mut self.columns {
++            col.windows
++                .retain(|w| live_nodes_in_order.iter().any(|live| live == &w.node_id));
++        }
++        self.columns.retain(|c| !c.windows.is_empty());
++
++        // Append any nodes present in the tree that aren't yet tracked in columns.
++        for node_id in live_nodes_in_order {
++            if self.find_node(node_id).is_none() {
++                self.columns.push(ScrollColumn::new(
++                    node_id.clone(),
++                    self.config.default_column_width,
++                ));
++            }
++        }
++
++        if self.columns.is_empty() {
++            self.focused_col = 0;
++            self.focused_row = 0;
++            self.snap_camera_to(0.0);
++        } else {
++            self.focused_col = self.focused_col.min(self.columns.len().saturating_sub(1));
++            self.focused_row = self
++                .focused_row
++                .min(self.columns[self.focused_col].windows.len().saturating_sub(1));
++        }
++    }
++
++    /// Consume `pending_snap` and snap camera immediately if a fresh single-column layout awaits it.
++    pub fn flush_pending_snap(&mut self) {
++        if self.pending_snap && self.is_scrolling() && self.gesture.is_none() {
++            self.pending_snap = false;
++            let target = self.compute_camera_target(
++                self.focused_col,
++                None,
++                self.last_usable_zone.size.w,
++                self.last_inner_gap,
++            );
++            self.snap_camera_to(target);
++        }
++    }
++
++    /// Re-evaluate camera bounds after output resize or config change.
++    pub fn reclamp_camera(&mut self) {
++        if !self.is_scrolling() || self.gesture.is_some() {
++            return;
++        }
++        let target = self.compute_camera_target(
++            self.focused_col,
++            None,
++            self.last_usable_zone.size.w,
++            self.last_inner_gap,
++        );
++        if self.pending_snap {
++            self.pending_snap = false;
++            self.snap_camera_to(target);
++        } else {
++            self.animate_camera_to(target, 0.0);
++        }
++    }
++
++    /// Keep camera inside valid bounds after any layout/output/panel geometry update:
++    /// - snaps cleanly if a fresh single-column layout has `pending_snap`
++    /// - centers single column / empty strip
++    /// - clamps multi-column `camera_target`/`camera_x` so viewport resize never leaves an out-of-bounds gap.
++    pub fn clamp_camera_to_bounds(&mut self) {
++        if !self.is_scrolling() || self.gesture.is_some() {
++            return;
++        }
++        if self.pending_snap {
++            self.flush_pending_snap();
++            return;
++        }
++        if self.columns.len() <= 1 {
++            self.reclamp_camera();
++            return;
++        }
++        let (min_cam, max_cam) =
++            self.camera_bounds(self.last_usable_zone.size.w, self.last_inner_gap);
++        if self.camera_target < min_cam - 0.5 || self.camera_target > max_cam + 0.5 {
++            self.animate_camera_to(self.camera_target.clamp(min_cam, max_cam), 0.0);
++        } else if self.camera_anim.is_none()
++            && (self.camera_x < min_cam - 0.5 || self.camera_x > max_cam + 0.5)
++        {
++            self.snap_camera_to(self.camera_x.clamp(min_cam, max_cam));
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use id_tree::{InsertBehavior, Node, Tree};
++
++    fn make_ids(n: usize) -> Vec<NodeId> {
++        let mut tree = Tree::new();
++        let root = tree.insert(Node::new(()), InsertBehavior::AsRoot).unwrap();
++        (0..n)
++            .map(|_| tree.insert(Node::new(()), InsertBehavior::UnderNode(&root)).unwrap())
++            .collect()
++    }
++
++    #[test]
++    fn column_pixel_width_fits_exact_fractions_with_gaps() {
++        let usable_w = 1500;
++        let gap = 8;
++
++        let full = ScrollingState::column_pixel_width(1.0, usable_w, gap);
++        assert_eq!(full, usable_w);
++
++        let half = ScrollingState::column_pixel_width(0.5, usable_w, gap);
++        assert_eq!(half * 2 + gap, usable_w);
++
++        let third = ScrollingState::column_pixel_width(1.0 / 3.0, usable_w, gap);
++        let two_thirds = ScrollingState::column_pixel_width(2.0 / 3.0, usable_w, gap);
++        assert_eq!(third + two_thirds + gap, usable_w);
++    }
++
++    #[test]
++    fn single_column_centers_by_default_and_left_aligns_when_disabled() {
++        let ids = make_ids(1);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        state.last_usable_zone = Rectangle::new((8, 40).into(), (1500, 900).into());
++        state.last_inner_gap = 8;
++        state.insert_column(ids[0].clone(), None);
++
++        let col_w = ScrollingState::column_pixel_width(0.5, 1500, 8);
++        assert!((state.current_camera_x() - (-((1500 - col_w) as f64) / 2.0)).abs() < 0.01);
++
++        state.config.always_center_single_column = false;
++        let target = state.compute_camera_target(0, None, 1500, 8);
++        assert!((target - 0.0).abs() < 0.01);
++    }
++
++    #[test]
++    fn two_half_columns_fit_without_scrolling_and_never_shrink_on_third() {
++        let ids = make_ids(3);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        state.last_usable_zone = Rectangle::new((8, 40).into(), (1500, 900).into());
++        state.last_inner_gap = 8;
++
++        state.insert_column(ids[0].clone(), None);
++        state.insert_column(ids[1].clone(), Some(&ids[0]));
++        assert_eq!(state.columns.len(), 2);
++        assert_eq!(state.columns[0].width_proportion, 0.5);
++        assert_eq!(state.columns[1].width_proportion, 0.5);
++        // Both fit completely -> camera target is 0.0
++        assert!((state.compute_camera_target(0, Some(1), 1500, 8) - 0.0).abs() < 0.01);
++        assert!((state.compute_camera_target(1, Some(0), 1500, 8) - 0.0).abs() < 0.01);
++
++        // Opening 3rd window inserts after 2nd and never shrinks existing columns
++        state.insert_column(ids[2].clone(), Some(&ids[1]));
++        assert_eq!(state.columns.len(), 3);
++        assert_eq!(state.columns[0].width_proportion, 0.5);
++        assert_eq!(state.columns[1].width_proportion, 0.5);
++        assert_eq!(state.columns[2].width_proportion, 0.5);
++
++        // Focusing col 2 from col 1 fits [1][2] side-by-side cleanly!
++        let (spans, total_w) = state.column_spans(1500, 8);
++        let expected_cam = (total_w - 1500) as f64;
++        let cam = state.compute_camera_target(2, Some(1), 1500, 8);
++        assert!((cam - expected_cam).abs() < 0.5);
++        assert_eq!(spans[1].0 as f64, cam);
++    }
++
++    #[test]
++    fn on_overflow_centers_two_thirds_columns() {
++        let ids = make_ids(3);
++        let mut cfg = ScrollingConfig::default();
++        cfg.default_column_width = 2.0 / 3.0;
++        let mut state = ScrollingState::new(TilingMode::Scrolling, cfg);
++        state.last_usable_zone = Rectangle::new((0, 0).into(), (1500, 900).into());
++        state.last_inner_gap = 8;
++
++        for id in &ids {
++            state.insert_column(id.clone(), None);
++        }
++        state.snap_camera_to(0.0);
++        // Moving from col 0 to col 1: 2/3 + 2/3 > 1.0 (overflows) -> centers col 1!
++        let (spans, _) = state.column_spans(1500, 8);
++        let expected_center = spans[1].0 as f64 + spans[1].1 as f64 / 2.0 - 750.0;
++        let cam = state.compute_camera_target(1, Some(0), 1500, 8);
++        assert!((cam - expected_center).abs() < 0.5);
++    }
++
++    #[test]
++    fn first_window_snaps_centered_on_real_viewport_without_drift() {
++        let ids = make_ids(1);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        // Insert before real output dimensions are known (starts at placeholder 1920).
++        state.insert_column(ids[0].clone(), None);
++        // Real display layout arrives (e.g. 1496x914 on 14" MacBook Pro).
++        let usable = Rectangle::new((8, 40).into(), (1496, 914).into());
++        let _ = state.compute_geometries(usable, 8);
++        state.reclamp_camera();
++
++        let col_w = ScrollingState::column_pixel_width(0.5, 1496, 8);
++        let expected = -((1496 - col_w) as f64) / 2.0;
++        assert!(!state.is_animating(), "first column must snap without drifting");
++        assert!((state.current_camera_x() - expected).abs() < 0.01);
++    }
++
++    #[test]
++    fn cycle_width_and_maximize_restore_round_trip() {
++        let ids = make_ids(1);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        state.insert_column(ids[0].clone(), None);
++        assert!((state.columns[0].width_proportion - 0.5).abs() < 0.001);
++
++        // Niri 3-preset cycle: 0.5 -> 2/3 -> 1/3 -> 0.5 (full width 1.0 lives on Super+F)
++        assert!(state.cycle_column_width(&ids[0]));
++        assert!((state.columns[0].width_proportion - 2.0 / 3.0).abs() < 0.01);
++        assert!(state.cycle_column_width(&ids[0]));
++        assert!((state.columns[0].width_proportion - 1.0 / 3.0).abs() < 0.01);
++        assert!(state.cycle_column_width(&ids[0]));
++        assert!((state.columns[0].width_proportion - 0.5).abs() < 0.01);
++
++        // Cycle once more to 1/3 via 2/3, then Maximize 1/3 -> 1.0 and restore back to 1/3
++        assert!(state.cycle_column_width(&ids[0]));
++        assert!(state.cycle_column_width(&ids[0]));
++        assert!((state.columns[0].width_proportion - 1.0 / 3.0).abs() < 0.01);
++        assert!(state.toggle_maximize_column(&ids[0]));
++        assert!((state.columns[0].width_proportion - 1.0).abs() < 0.001);
++        assert!(state.toggle_maximize_column(&ids[0]));
++        assert!((state.columns[0].width_proportion - 1.0 / 3.0).abs() < 0.01);
++    }
++
++    #[test]
++    fn consume_and_expel_stack_vertically_with_exact_heights() {
++        let ids = make_ids(2);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        state.insert_column(ids[0].clone(), None);
++        state.insert_column(ids[1].clone(), Some(&ids[0]));
++        assert_eq!(state.columns.len(), 2);
++
++        // Consume right column into left column
++        assert!(state.consume_or_expel(&ids[1], -1));
++        assert_eq!(state.columns.len(), 1);
++        assert_eq!(state.columns[0].windows.len(), 2);
++
++        // Vertical row spans sum cleanly with gap to exact usable height
++        let rows = ScrollingState::row_spans(&state.columns[0].windows, 900, 8);
++        assert_eq!(rows.len(), 2);
++        assert_eq!(rows[0].1 + 8 + rows[1].1, 900);
++
++        // Up/down navigation inside column works
++        assert_eq!(state.neighbor_node(&ids[1], 0, -1), Some(ids[0].clone()));
++        assert_eq!(state.neighbor_node(&ids[0], 0, 1), Some(ids[1].clone()));
++
++        // Expel back to the right
++        assert!(state.consume_or_expel(&ids[1], 1));
++        assert_eq!(state.columns.len(), 2);
++        assert_eq!(state.columns[1].windows[0].node_id, ids[1]);
++    }
++
++    #[test]
++    fn gesture_rubber_band_overscroll_and_settle() {
++        let ids = make_ids(3);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        state.last_usable_zone = Rectangle::new((0, 0).into(), (1500, 900).into());
++        state.last_inner_gap = 8;
++        for id in &ids {
++            state.insert_column(id.clone(), None);
++        }
++        state.snap_camera_to(0.0);
++
++        // Overscrolling past left edge (0.0) should stay bounded by rubber band limit (15% of 1500 = 225)
++        state.begin_gesture();
++        state.update_gesture(-5000.0);
++        assert!(state.current_camera_x() < 0.0);
++        assert!(state.current_camera_x() > -226.0);
++
++        // Releasing springs smoothly back to valid bounds
++        let focused = state.end_gesture(0.0, false);
++        assert_eq!(focused, Some(ids[0].clone()));
++        assert!(state.camera_target >= 0.0);
++    }
++
++    #[test]
++    fn step_column_width_and_row_height_clamp_cleanly() {
++        let ids = make_ids(2);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        state.last_usable_zone = Rectangle::new((0, 0).into(), (1500, 900).into());
++        state.last_inner_gap = 8;
++        state.insert_column(ids[0].clone(), None);
++        state.insert_column(ids[1].clone(), Some(&ids[0]));
++
++        // Step width +10% then -10%
++        assert!(state.step_column_width(&ids[0], 0.1));
++        assert!((state.columns[0].width_proportion - 0.6).abs() < 0.001);
++        assert!(state.step_column_width(&ids[0], -0.1));
++        assert!((state.columns[0].width_proportion - 0.5).abs() < 0.001);
++
++        // Clamp upper & lower bounds
++        assert!(state.step_column_width(&ids[0], 2.0));
++        assert!((state.columns[0].width_proportion - 1.0).abs() < 0.001);
++        assert!(!state.step_column_width(&ids[0], 0.1));
++
++        // Consume ids[1] into col 0 and step row height +10%
++        assert!(state.consume_or_expel(&ids[1], -1));
++        assert!(state.step_row_height(&ids[0], 0.1));
++        let rows = ScrollingState::row_spans(&state.columns[0].windows, 900, 8);
++        assert!(rows[0].1 > rows[1].1);
++        assert_eq!(rows[0].1 + 8 + rows[1].1, 900);
++    }
++
++    #[test]
++    fn fullscreen_and_minimize_restore_preserves_maximized_column_and_toggle_memory() {
++        let ids = make_ids(2);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        state.last_usable_zone = Rectangle::new((8, 40).into(), (1496, 914).into());
++        state.last_inner_gap = 8;
++
++        state.insert_column(ids[0].clone(), None);
++        assert!(state.toggle_maximize_column(&ids[0]));
++        assert!((state.columns[0].width_proportion - 1.0).abs() < 0.001);
++        assert_eq!(state.columns[0].saved_proportion, Some(0.5));
++
++        // Simulate fullscreen/minimize unmap -> remap with a brand-new NodeId (ids[1])
++        let saved = state.capture_restore_state(&ids[0]).unwrap();
++        assert!(state.remove_node(&ids[0]));
++        assert!(state.columns.is_empty());
++
++        state.restore_node(ids[1].clone(), saved, None);
++        assert_eq!(state.columns.len(), 1);
++        assert!((state.columns[0].width_proportion - 1.0).abs() < 0.001);
++        assert_eq!(state.columns[0].saved_proportion, Some(0.5));
++
++        // Pressing Super+F after exiting fullscreen still restores back to 0.5!
++        assert!(state.toggle_maximize_column(&ids[1]));
++        assert!((state.columns[0].width_proportion - 0.5).abs() < 0.001);
++    }
++
++    #[test]
++    fn restore_preserves_strip_order_width_and_vertical_column_peer() {
++        let ids = make_ids(5);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        state.last_usable_zone = Rectangle::new((0, 0).into(), (1500, 900).into());
++        state.last_inner_gap = 8;
++
++        // Build [A(0.5), B(2/3), C(0.5)]
++        state.insert_column(ids[0].clone(), None);
++        state.insert_column(ids[1].clone(), Some(&ids[0]));
++        state.insert_column(ids[2].clone(), Some(&ids[1]));
++        assert!(state.cycle_column_width(&ids[1])); // B -> 2/3
++
++        // Unmap middle column B and restore with new node id ids[3] -> stays between A and C at 2/3!
++        let saved_b = state.capture_restore_state(&ids[1]).unwrap();
++        assert!(state.remove_node(&ids[1]));
++        assert_eq!(state.columns.len(), 2);
++        state.restore_node(ids[3].clone(), saved_b, None);
++        assert_eq!(state.columns.len(), 3);
++        assert_eq!(state.columns[0].windows[0].node_id, ids[0]);
++        assert_eq!(state.columns[1].windows[0].node_id, ids[3]);
++        assert_eq!(state.columns[2].windows[0].node_id, ids[2]);
++        assert!((state.columns[1].width_proportion - 2.0 / 3.0).abs() < 0.01);
++
++        // Stack C into B's column -> unmap C -> restore with ids[4] -> rejoins B's vertical column!
++        assert!(state.consume_or_expel(&ids[2], -1));
++        assert_eq!(state.columns[1].windows.len(), 2);
++        let saved_c = state.capture_restore_state(&ids[2]).unwrap();
++        assert!(state.remove_node(&ids[2]));
++        assert_eq!(state.columns[1].windows.len(), 1);
++        state.restore_node(ids[4].clone(), saved_c, None);
++        assert_eq!(state.columns.len(), 2);
++        assert_eq!(state.columns[1].windows.len(), 2);
++        assert_eq!(state.columns[1].windows[1].node_id, ids[4]);
++    }
++
++    #[test]
++    fn closing_column_left_of_focus_preserves_focused_window_and_clamps_bounds() {
++        let ids = make_ids(4);
++        let mut state = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        state.last_usable_zone = Rectangle::new((0, 0).into(), (1500, 900).into());
++        state.last_inner_gap = 8;
++
++        for id in &ids {
++            state.insert_column(id.clone(), None);
++        }
++        // Focus column 2 (ids[2])
++        state.focus_node(&ids[2]);
++        assert_eq!(state.focused_col, 2);
++
++        // Close column 0 (ids[0]) to the left -> ids[2] moves to index 1 and stays focused!
++        assert!(state.remove_node(&ids[0]));
++        assert_eq!(state.focused_col, 1);
++        assert_eq!(state.columns[state.focused_col].windows[0].node_id, ids[2]);
++
++        // Scroll to right edge, then widen viewport -> clamp_camera_to_bounds eliminates right gap!
++        let (_, old_max) = state.camera_bounds(1500, 8);
++        state.snap_camera_to(old_max);
++        let _ = state.compute_geometries(Rectangle::new((0, 0).into(), (2400, 900).into()), 8);
++        state.clamp_camera_to_bounds();
++        let (new_min, new_max) = state.camera_bounds(2400, 8);
++        assert!(state.camera_target >= new_min - 0.5 && state.camera_target <= new_max + 0.5);
++    }
++
++    #[test]
++    fn width_only_restore_preserves_width_across_workspaces() {
++        let ids = make_ids(3);
++        let mut ws1 = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        ws1.insert_column(ids[0].clone(), None);
++        ws1.toggle_maximize_column(&ids[0]);
++        let carry = ws1.capture_restore_state(&ids[0]).unwrap().width_only();
++
++        let mut ws2 = ScrollingState::new(TilingMode::Scrolling, ScrollingConfig::default());
++        ws2.insert_column(ids[1].clone(), None);
++        ws2.restore_node(ids[2].clone(), carry, Some(&ids[1]));
++        assert_eq!(ws2.columns.len(), 2);
++        assert!((ws2.columns[1].width_proportion - 1.0).abs() < 0.001);
++        assert_eq!(ws2.columns[1].saved_proportion, Some(0.5));
++    }
++}
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+--- a/src/shell/mod.rs	2026-12-31 18:55:37.422417606 +0530
++++ b/src/shell/mod.rs	2027-01-01 03:45:36.043697521 +0530
+@@ -4,7 +4,7 @@
+ use indexmap::IndexMap;
+ use layout::{TilingExceptions, WorkspaceAssignments};
+ use std::{
+-    collections::HashMap,
++    collections::{BTreeMap, HashMap, VecDeque},
+     sync::{Mutex, atomic::Ordering},
+     thread,
+     time::{Duration, Instant},
+@@ -13,8 +13,10 @@
+ 
+ use crate::{
+     shell::{
+-        element::CosmicStack, focus::FocusTarget, grabs::fullscreen_items,
+-        layout::tiling::PlaceholderType,
++        element::CosmicStack,
++        focus::FocusTarget,
++        grabs::fullscreen_items,
++        layout::tiling::{PlaceholderType, ScrollingConfig, TilingMode},
+     },
+     utils,
+     wayland::{
+@@ -282,9 +284,16 @@
+     pub output: Output,
+ }
+ 
++#[derive(Debug, Clone)]
++pub struct ScratchpadEntry {
++    pub window: CosmicMapped,
++    pub size: Option<Size<i32, Logical>>,
++}
++
+ #[derive(Debug)]
+ pub struct Shell {
+     pub workspaces: Workspaces,
++    pub scratchpad: VecDeque<ScratchpadEntry>,
+ 
+     // Can't make this into a HashSet. See https://github.com/pop-os/cosmic-comp/pull/1902
+     pub pending_windows: Vec<PendingWindow>,
+@@ -390,6 +399,9 @@
+     pub active: usize,
+     pub group: WorkspaceGroupHandle,
+     tiling_enabled: bool,
++    default_tiling_mode: TilingMode,
++    scrolling_config: ScrollingConfig,
++    workspace_tiling_modes: BTreeMap<String, TilingMode>,
+     output: Output,
+     theme: cosmic::Theme,
+     appearance: AppearanceConfig,
+@@ -404,6 +416,8 @@
+     group_handle: &WorkspaceGroupHandle,
+     active: bool,
+     tiling: bool,
++    tiling_mode: TilingMode,
++    scrolling_config: ScrollingConfig,
+     theme: cosmic::Theme,
+     appearance: AppearanceConfig,
+ ) -> Workspace {
+@@ -429,10 +443,12 @@
+             | WorkspaceCapabilities::Pin
+             | WorkspaceCapabilities::Move,
+     );
+-    Workspace::new(
++    Workspace::new_with_mode(
+         workspace_handle,
+         output.clone(),
+         tiling,
++        tiling_mode,
++        scrolling_config,
+         theme.clone(),
+         appearance,
+     )
+@@ -444,6 +460,8 @@
+     output: &Output,
+     group_handle: &WorkspaceGroupHandle,
+     active: bool,
++    tiling_mode: TilingMode,
++    scrolling_config: ScrollingConfig,
+     theme: cosmic::Theme,
+     appearance: AppearanceConfig,
+ ) -> Workspace {
+@@ -474,10 +492,12 @@
+         state.set_workspace_name(&workspace_handle, name);
+     }
+ 
+-    Workspace::from_pinned(
++    Workspace::from_pinned_with_mode(
+         pinned,
+         workspace_handle,
+         output.clone(),
++        tiling_mode,
++        scrolling_config,
+         theme.clone(),
+         appearance,
+     )
+@@ -514,6 +534,9 @@
+         state: &mut WorkspaceUpdateGuard<'_, State>,
+         output: &Output,
+         tiling_enabled: bool,
++        default_tiling_mode: TilingMode,
++        scrolling_config: ScrollingConfig,
++        workspace_tiling_modes: BTreeMap<String, TilingMode>,
+         theme: &cosmic::Theme,
+         appearance: AppearanceConfig,
+     ) -> WorkspaceSet {
+@@ -525,6 +548,9 @@
+             active: 0,
+             group: group_handle,
+             tiling_enabled,
++            default_tiling_mode,
++            scrolling_config,
++            workspace_tiling_modes,
+             theme: theme.clone(),
+             sticky_layer,
+             minimized_windows: Vec::new(),
+@@ -534,6 +560,14 @@
+         }
+     }
+ 
++    fn mode_for_index(&self, idx: usize) -> TilingMode {
++        let key = format!("{}:{}", self.output.name(), idx);
++        self.workspace_tiling_modes
++            .get(&key)
++            .copied()
++            .unwrap_or(self.default_tiling_mode)
++    }
++
+     fn refresh_focus_stacks(&mut self) {
+         for workspace in &mut self.workspaces {
+             workspace.refresh_focus_stack();
+@@ -648,12 +682,16 @@
+     }
+ 
+     fn add_empty_workspace(&mut self, state: &mut WorkspaceUpdateGuard<State>) {
++        let idx = self.workspaces.len();
++        let mode = self.mode_for_index(idx);
+         let workspace = create_workspace(
+             state,
+             &self.output,
+             &self.group,
+             false,
+             self.tiling_enabled,
++            mode,
++            self.scrolling_config.clone(),
+             self.theme.clone(),
+             self.appearance,
+         );
+@@ -883,6 +921,9 @@
+     mode: WorkspaceMode,
+     autotile: bool,
+     autotile_behavior: TileBehavior,
++    default_tiling_mode: TilingMode,
++    scrolling_config: ScrollingConfig,
++    workspace_tiling_modes: BTreeMap<String, TilingMode>,
+     theme: cosmic::Theme,
+     appearance: AppearanceConfig,
+     // Persisted workspace to add on first `output_add`
+@@ -899,6 +940,9 @@
+             mode: config.cosmic_conf.workspaces.workspace_mode,
+             autotile: config.cosmic_conf.autotile,
+             autotile_behavior: config.cosmic_conf.autotile_behavior,
++            default_tiling_mode: config.tiling_mode,
++            scrolling_config: config.scrolling_tiling.clone(),
++            workspace_tiling_modes: config.workspace_tiling_modes.clone(),
+             theme,
+             appearance: config.cosmic_conf.appearance_settings,
+             persisted_workspaces: config.cosmic_conf.pinned_workspaces.clone(),
+@@ -955,6 +999,9 @@
+                     workspace_state,
+                     output,
+                     self.autotile,
++                    self.default_tiling_mode,
++                    self.scrolling_config.clone(),
++                    self.workspace_tiling_modes.clone(),
+                     &self.theme,
+                     self.appearance,
+                 )
+@@ -962,13 +1009,16 @@
+         workspace_state.add_group_output(&set.group, output);
+ 
+         // If this is the first output added, create workspaces for pinned workspaces from config
+-        for pinned in std::mem::take(&mut self.persisted_workspaces) {
++        for (idx, pinned) in std::mem::take(&mut self.persisted_workspaces).into_iter().enumerate() {
++            let mode = set.mode_for_index(idx);
+             let workspace = create_workspace_from_pinned(
+                 &pinned,
+                 workspace_state,
+                 output,
+                 &set.group,
+                 false,
++                mode,
++                self.scrolling_config.clone(),
+                 self.theme.clone(),
+                 self.appearance,
+             );
+@@ -1295,6 +1345,7 @@
+                         if x.is_none() {
+                             // create missing workspace
+                             let (output, set) = self.sets.get_index_mut(i).unwrap();
++                            let mode = set.mode_for_index(j);
+                             set.workspaces.insert(
+                                 j,
+                                 create_workspace(
+@@ -1303,6 +1354,8 @@
+                                     &set.group,
+                                     false,
+                                     config.cosmic_conf.autotile,
++                                    mode,
++                                    set.scrolling_config.clone(),
+                                     self.theme.clone(),
+                                     self.appearance,
+                                 ),
+@@ -1601,6 +1654,44 @@
+         self.apply_tile_change(guard, seats);
+     }
+ 
++    pub fn update_default_tiling_mode(&mut self, mode: TilingMode) {
++        self.default_tiling_mode = mode;
++        for (output, set) in &mut self.sets {
++            set.default_tiling_mode = mode;
++            let output_name = output.name();
++            for (idx, w) in set.workspaces.iter_mut().enumerate() {
++                let key = format!("{output_name}:{idx}");
++                if !self.workspace_tiling_modes.contains_key(&key) {
++                    w.tiling_layer.set_tiling_mode(mode);
++                }
++            }
++        }
++    }
++
++    pub fn update_scrolling_config(&mut self, config: ScrollingConfig) {
++        let config = config.sanitized();
++        self.scrolling_config = config.clone();
++        for set in self.sets.values_mut() {
++            set.scrolling_config = config.clone();
++            for w in &mut set.workspaces {
++                w.tiling_layer.set_scrolling_config(config.clone());
++            }
++        }
++    }
++
++    pub fn update_workspace_tiling_modes(&mut self, modes: BTreeMap<String, TilingMode>) {
++        self.workspace_tiling_modes = modes.clone();
++        for (output, set) in &mut self.sets {
++            set.workspace_tiling_modes = modes.clone();
++            let output_name = output.name();
++            for (idx, w) in set.workspaces.iter_mut().enumerate() {
++                let key = format!("{output_name}:{idx}");
++                let desired = modes.get(&key).copied().unwrap_or(self.default_tiling_mode);
++                w.tiling_layer.set_tiling_mode(desired);
++            }
++        }
++    }
++
+     pub fn persist(&self, config: &Config) {
+         let pinned_workspaces: Vec<PinnedWorkspace> = self
+             .sets
+@@ -1815,6 +1906,7 @@
+ 
+         Shell {
+             workspaces: Workspaces::new(config, theme.clone()),
++            scratchpad: VecDeque::new(),
+             seats: Seats::new(),
+ 
+             pending_windows: Vec::new(),
+@@ -2302,6 +2394,12 @@
+                         .find_map(|w| w.element_for_surface(surface))
+                 })
+         })
++        .or_else(|| {
++            self.scratchpad
++                .iter()
++                .map(|e| &e.window)
++                .find(|w| w.windows().any(|(s, _)| &s == surface))
++        })
+     }
+ 
+     fn parent_of(&self, window: &CosmicSurface) -> Option<KeyboardFocusTarget> {
+@@ -2427,7 +2525,10 @@
+                             .mapped()
+                             .any(|(m, _)| m.windows().any(|(s, _)| &s == surface))
+                 })
+-        })
++        }) || self
++            .scratchpad
++            .iter()
++            .any(|e| e.window.windows().any(|(s, _)| &s == surface))
+     }
+ 
+     pub fn space_for(&self, mapped: &CosmicMapped) -> Option<&Workspace> {
+@@ -2788,6 +2889,17 @@
+         xdg_activation_state: &XdgActivationState,
+         workspace_state: &mut WorkspaceUpdateGuard<'_, State>,
+     ) {
++        self.scratchpad.retain(|e| e.window.alive());
++        for entry in &self.scratchpad {
++            let mapped_somewhere = self
++                .workspaces
++                .spaces()
++                .any(|w| w.mapped().any(|m| m == &entry.window));
++            if !mapped_somewhere {
++                entry.window.refresh();
++            }
++        }
++
+         match &self.overview_mode {
+             OverviewMode::Started(trigger, timestamp)
+                 if Instant::now().duration_since(*timestamp) > ANIMATION_DURATION =>
+@@ -3467,6 +3579,39 @@
+             }
+         }
+ 
++        // Also handle windows that close/unmap while hidden inside the scratchpad drawer.
++        if let Some(idx) = self
++            .scratchpad
++            .iter()
++            .position(|e| e.window.windows().any(|(s, _)| &s == surface))
++        {
++            let unmapped = if let Some(stack) = self
++                .scratchpad
++                .get(idx)
++                .and_then(|e| e.window.stack_ref())
++            {
++                let pos = stack.surfaces().position(|s| &s == surface);
++                let removed = pos.and_then(|p| stack.remove_idx(p));
++                if stack.len() == 0 {
++                    self.scratchpad.remove(idx);
++                }
++                removed
++            } else {
++                self.scratchpad.remove(idx).map(|e| e.window.active_window())
++            };
++            if let Some(surface) = unmapped {
++                toplevel_info.remove_toplevel(&surface);
++                return Some(PendingWindow {
++                    surface,
++                    seat: seat.clone(),
++                    fullscreen: None,
++                    minimized: false,
++                    maximized: false,
++                    sticky: false,
++                });
++            }
++        }
++
+         None
+     }
+ 
+@@ -3663,10 +3808,17 @@
+         }
+         toplevel_enter_workspace(window, to);
+ 
+-        // we can't restore to a given position
+-        if let WorkspaceRestoreData::Tiling(state) = &mut window_state {
+-            state.state.take();
+-        }
++        // Preserve column width/maximize memory across Scrolling workspaces while dropping
++        // old-workspace Grid parent/sibling NodeIds.
++        let moved_scroll_width = if let WorkspaceRestoreData::Tiling(state) = &mut window_state {
++            state
++                .state
++                .take()
++                .and_then(|s| s.scrolling)
++                .map(|s| s.width_only())
++        } else {
++            None
++        };
+         // update fullscreen state to restore to the new workspace
+         if let WorkspaceRestoreData::Fullscreen(Some(FullscreenRestoreData {
+             previous_state: previous,
+@@ -3795,10 +3947,11 @@
+                     to_workspace.unmaximize_request(&mapped);
+                 }
+                 let focus_stack = seat.map(|seat| to_workspace.focus_stack.get(seat));
+-                to_workspace.tiling_layer.map(
++                to_workspace.tiling_layer.map_with_scroll(
+                     mapped.clone(),
+                     focus_stack.as_ref().map(|x| x.iter()),
+                     direction,
++                    moved_scroll_width,
+                 );
+                 mapped.into()
+             } else if let WorkspaceRestoreData::Fullscreen(previous) = window_state {
+@@ -3903,11 +4056,20 @@
+             {
+                 to_workspace.unmaximize_request(&mapped);
+             }
++            let moved_scroll_width = match &window_state {
++                WorkspaceRestoreData::Tiling(data) => data
++                    .state
++                    .as_ref()
++                    .and_then(|s| s.scrolling.as_ref())
++                    .map(|s| s.width_only()),
++                _ => None,
++            };
+             let focus_stack = seat.map(|seat| to_workspace.focus_stack.get(seat));
+-            to_workspace.tiling_layer.map(
++            to_workspace.tiling_layer.map_with_scroll(
+                 mapped.clone(),
+                 focus_stack.as_ref().map(|x| x.iter()),
+                 direction,
++                moved_scroll_width,
+             );
+         }
+ 
+@@ -4676,6 +4838,25 @@
+         if self.block_by_modal_child(&window.active_window(), modal) {
+             return;
+         }
++        // In a Scrolling tiled workspace, `Maximize` toggles full-width column expansion
++        // natively inside the strip (like Niri's `maximize-column`) so neighboring columns
++        // stay accessible via swipe/focus.
++        if !window.is_maximized(true) && !window.is_fullscreen(true) {
++            if let Some(workspace) = self
++                .workspaces
++                .sets
++                .values_mut()
++                .flat_map(|set| set.workspaces.iter_mut())
++                .find(|w| {
++                    w.tiling_enabled
++                        && w.tiling_layer.scrolling.is_scrolling()
++                        && w.tiling_layer.mapped().any(|(m, _)| m == window)
++                })
++            {
++                workspace.tiling_layer.toggle_maximize_column(window);
++                return;
++            }
++        }
+         if window.is_maximized(true) {
+             self.unmaximize_request(window, ModalBehavior::Ignore);
+         } else {
+@@ -4686,6 +4867,377 @@
+         }
+     }
+ 
++    pub fn is_active_workspace_scrolling(&self, output: &Output) -> bool {
++        self.active_space(output).is_some_and(|w| {
++            w.tiling_enabled && w.tiling_layer.scrolling.is_scrolling()
++        })
++    }
++
++    pub fn begin_scroll_gesture(&mut self, output: &Output) {
++        if let Some(workspace) = self.active_space_mut(output)
++            && workspace.tiling_enabled
++            && workspace.tiling_layer.scrolling.is_scrolling()
++        {
++            workspace.tiling_layer.begin_scroll_gesture();
++        }
++    }
++
++    pub fn update_scroll_gesture(&mut self, output: &Output, delta_camera_x: f64) {
++        if let Some(workspace) = self.active_space_mut(output)
++            && workspace.tiling_enabled
++            && workspace.tiling_layer.scrolling.is_scrolling()
++        {
++            workspace.tiling_layer.update_scroll_gesture(delta_camera_x);
++        }
++    }
++
++    pub fn end_scroll_gesture(
++        &mut self,
++        output: &Output,
++        velocity_px_per_sec: f64,
++        cancelled: bool,
++    ) -> Option<KeyboardFocusTarget> {
++        let workspace = self.active_space_mut(output)?;
++        if !workspace.tiling_enabled || !workspace.tiling_layer.scrolling.is_scrolling() {
++            return None;
++        }
++        workspace
++            .tiling_layer
++            .end_scroll_gesture(velocity_px_per_sec, cancelled)
++            .map(KeyboardFocusTarget::Element)
++    }
++
++    fn focused_tiled_window_in_active(&self, seat: &Seat<State>) -> Option<CosmicMapped> {
++        match seat.get_keyboard()?.current_focus()? {
++            KeyboardFocusTarget::Element(mapped) => Some(mapped),
++            _ => None,
++        }
++    }
++
++    pub fn scroll_cycle_column_width(&mut self, seat: &Seat<State>) -> bool {
++        let Some(window) = self.focused_tiled_window_in_active(seat) else {
++            return false;
++        };
++        let output = seat.active_output();
++        let Some(workspace) = self.active_space_mut(&output) else {
++            return false;
++        };
++        if !workspace.tiling_enabled {
++            return false;
++        }
++        workspace.tiling_layer.cycle_column_width(&window)
++    }
++
++    pub fn scroll_step_column_width(&mut self, seat: &Seat<State>, delta_prop: f32) -> bool {
++        let Some(window) = self.focused_tiled_window_in_active(seat) else {
++            return false;
++        };
++        let output = seat.active_output();
++        let Some(workspace) = self.active_space_mut(&output) else {
++            return false;
++        };
++        if !workspace.tiling_enabled {
++            return false;
++        }
++        workspace
++            .tiling_layer
++            .step_column_width(&window, delta_prop)
++    }
++
++    pub fn scroll_step_row_height(&mut self, seat: &Seat<State>, delta_prop: f32) -> bool {
++        let Some(window) = self.focused_tiled_window_in_active(seat) else {
++            return false;
++        };
++        let output = seat.active_output();
++        let Some(workspace) = self.active_space_mut(&output) else {
++            return false;
++        };
++        if !workspace.tiling_enabled {
++            return false;
++        }
++        workspace.tiling_layer.step_row_height(&window, delta_prop)
++    }
++
++    fn unmap_from_any_workspace(&mut self, window: &CosmicMapped) -> Option<Size<i32, Logical>> {
++        for (output, set) in &mut self.workspaces.sets {
++            if set.sticky_layer.mapped().any(|m| m == window) {
++                let geo = set.sticky_layer.unmap(window, None);
++                for (surface, _) in window.windows() {
++                    surface.set_sticky(false);
++                    toplevel_leave_output(&surface, output);
++                }
++                return geo.map(|g| g.size.as_logical());
++            }
++            for ws in &mut set.workspaces {
++                if ws.floating_layer.mapped().any(|m| m == window) {
++                    let geo = ws.floating_layer.unmap(window, None);
++                    ws.refresh_focus_stack();
++                    for (surface, _) in window.windows() {
++                        toplevel_leave_workspace(&surface, &ws.handle);
++                        toplevel_leave_output(&surface, output);
++                    }
++                    return geo.map(|g| g.size.as_logical());
++                }
++                if ws.tiling_layer.mapped().any(|(m, _)| m == window) {
++                    let _ = ws.tiling_layer.unmap(window, None);
++                    ws.refresh_focus_stack();
++                    for (surface, _) in window.windows() {
++                        toplevel_leave_workspace(&surface, &ws.handle);
++                        toplevel_leave_output(&surface, output);
++                    }
++                    return None;
++                }
++            }
++        }
++        None
++    }
++
++    fn summon_scratchpad_window(
++        &mut self,
++        window: CosmicMapped,
++        saved_size: Option<Size<i32, Logical>>,
++        output: &Output,
++    ) -> Option<KeyboardFocusTarget> {
++        let zone = layer_map_for_output(output).non_exclusive_zone().as_local();
++        let max_w = (zone.size.w - 32).max(320);
++        let max_h = (zone.size.h - 32).max(240);
++        let size: Size<i32, Logical> = saved_size
++            .map(|s| Size::from((s.w.clamp(320, max_w), s.h.clamp(240, max_h))))
++            .unwrap_or_else(|| {
++                Size::from((
++                    (zone.size.w * 72 / 100).clamp(640.min(max_w), max_w),
++                    (zone.size.h * 72 / 100).clamp(420.min(max_h), max_h),
++                ))
++            });
++        let pos: Point<i32, Local> = Point::from((
++            zone.loc.x + (zone.size.w - size.w) / 2,
++            zone.loc.y + (zone.size.h - size.h) / 2,
++        ));
++
++        window.set_tiled(false);
++        window.set_maximized(false);
++        for (surface, _) in window.windows() {
++            surface.set_sticky(false);
++        }
++
++        let workspace = self.active_space_mut(output)?;
++        let ws_handle = workspace.handle;
++        workspace
++            .floating_layer
++            .map_internal(window.clone(), Some(pos), Some(size), None);
++        for (surface, _) in window.windows() {
++            toplevel_enter_output(&surface, output);
++            toplevel_enter_workspace(&surface, &ws_handle);
++        }
++        Some(KeyboardFocusTarget::Element(window))
++    }
++
++    /// Stash focused window into the scratchpad drawer, or release a visible scratchpad window
++    /// back into normal workspace management (`Super + Shift + Z`).
++    pub fn scratchpad_move(&mut self, seat: &Seat<State>) -> (bool, Option<KeyboardFocusTarget>) {
++        self.scratchpad.retain(|e| e.window.alive());
++        let Some(window) = self.focused_tiled_window_in_active(seat) else {
++            return (false, None);
++        };
++        if window.is_fullscreen(true) {
++            return (false, None);
++        }
++
++        // If this window is already tracked as a scratchpad window, release it back to normal tiling.
++        if let Some(pos) = self.scratchpad.iter().position(|e| e.window == window) {
++            self.scratchpad.remove(pos);
++            let output = seat.active_output();
++            if let Some(workspace) = self.active_space_mut(&output)
++                && workspace.tiling_enabled
++                && workspace.floating_layer.mapped().any(|m| m == &window)
++            {
++                workspace.toggle_floating_window(seat, &window);
++            }
++            return (true, Some(KeyboardFocusTarget::Element(window)));
++        }
++
++        if window.is_maximized(true) {
++            self.unmaximize_request(&window, ModalBehavior::Ignore);
++        }
++        let floating_size = self.unmap_from_any_workspace(&window);
++        self.scratchpad.push_front(ScratchpadEntry {
++            window,
++            size: floating_size,
++        });
++
++        let output = seat.active_output();
++        let next_focus = self
++            .active_space(&output)
++            .and_then(|ws| ws.focus_stack.get(seat).last().cloned())
++            .map(Into::into);
++        (true, next_focus)
++    }
++
++    /// Show, focus, or hide-to-back the scratchpad drawer on the active workspace (`Super + Z`).
++    /// Standard i3/Sway round-robin queue:
++    /// - Visible & focused on active workspace -> hide and rotate to back (`push_back`)
++    /// - Visible & unfocused on active workspace -> raise & focus it
++    /// - Visible on another workspace -> pull it to the active workspace
++    /// - All hidden -> summon front entry centered floating
++    pub fn scratchpad_toggle(&mut self, seat: &Seat<State>) -> (bool, Option<KeyboardFocusTarget>) {
++        self.scratchpad.retain(|e| e.window.alive());
++        if self.scratchpad.is_empty() {
++            return (false, None);
++        }
++        let output = seat.active_output();
++        let Some(active_handle) = self.active_space(&output).map(|ws| ws.handle) else {
++            return (false, None);
++        };
++        let focused_window = seat
++            .get_keyboard()
++            .and_then(|k| k.current_focus())
++            .and_then(|target| match target {
++                KeyboardFocusTarget::Element(el) => Some(el),
++                _ => None,
++            });
++
++        // Case 1a: A scratchpad window is visible AND currently focused on the active workspace
++        // -> hide it and rotate to back so multiple stashed apps cycle round-robin.
++        if let Some(focused) = &focused_window
++            && let Some(idx) = self.scratchpad.iter().position(|e| {
++                &e.window == focused
++                    && self
++                        .active_space(&output)
++                        .is_some_and(|ws| ws.mapped().any(|m| m == &e.window))
++            })
++            && let Some(mut entry) = self.scratchpad.remove(idx)
++        {
++            if entry.window.is_maximized(true) {
++                self.unmaximize_request(&entry.window, ModalBehavior::Ignore);
++            }
++            if let Some(size) = self.unmap_from_any_workspace(&entry.window) {
++                entry.size = Some(size);
++            }
++            self.scratchpad.push_back(entry);
++
++            let next_focus = self
++                .active_space(&output)
++                .and_then(|ws| ws.focus_stack.get(seat).last().cloned())
++                .map(Into::into);
++            return (true, next_focus);
++        }
++
++        // Case 1b: A scratchpad window is visible on the active workspace, but unfocused
++        // -> raise it to top of the floating layer and focus it instead of hiding.
++        if let Some(win) = self
++            .scratchpad
++            .iter()
++            .find(|e| {
++                self.active_space(&output)
++                    .is_some_and(|ws| ws.mapped().any(|m| m == &e.window))
++            })
++            .map(|e| e.window.clone())
++        {
++            if let Some(ws) = self.active_space_mut(&output) {
++                ws.floating_layer.space.raise_element(&win, true);
++            }
++            return (true, Some(KeyboardFocusTarget::Element(win)));
++        }
++
++        // Case 2: A scratchpad window is visible on another workspace -> pull it here.
++        if let Some(idx) = self.scratchpad.iter().position(|e| {
++            self.workspaces
++                .spaces()
++                .any(|ws| ws.handle != active_handle && ws.mapped().any(|m| m == &e.window))
++        }) && let Some(mut entry) = self.scratchpad.remove(idx)
++        {
++            if let Some(size) = self.unmap_from_any_workspace(&entry.window) {
++                entry.size = Some(size);
++            }
++            let win = entry.window.clone();
++            let saved_size = entry.size;
++            self.scratchpad.push_front(entry);
++            let focus = self.summon_scratchpad_window(win, saved_size, &output);
++            return (true, focus);
++        }
++
++        // Case 3: Summon the front hidden scratchpad window centered on the active workspace.
++        let Some((win, saved_size)) = self
++            .scratchpad
++            .front()
++            .map(|entry| (entry.window.clone(), entry.size))
++        else {
++            return (false, None);
++        };
++        let focus = self.summon_scratchpad_window(win, saved_size, &output);
++        (true, focus)
++    }
++
++    pub fn scroll_toggle_maximize_column(&mut self, seat: &Seat<State>) -> bool {
++        let Some(window) = self.focused_tiled_window_in_active(seat) else {
++            return false;
++        };
++        let output = seat.active_output();
++        let Some(workspace) = self.active_space_mut(&output) else {
++            return false;
++        };
++        if !workspace.tiling_enabled {
++            return false;
++        }
++        workspace.tiling_layer.toggle_maximize_column(&window)
++    }
++
++    pub fn scroll_center_column(&mut self, seat: &Seat<State>) -> bool {
++        let output = seat.active_output();
++        let Some(workspace) = self.active_space_mut(&output) else {
++            return false;
++        };
++        if !workspace.tiling_enabled {
++            return false;
++        }
++        workspace.tiling_layer.center_focused_column()
++    }
++
++    pub fn scroll_consume_or_expel(&mut self, seat: &Seat<State>, dir: i32) -> bool {
++        let Some(window) = self.focused_tiled_window_in_active(seat) else {
++            return false;
++        };
++        let output = seat.active_output();
++        let Some(workspace) = self.active_space_mut(&output) else {
++            return false;
++        };
++        if !workspace.tiling_enabled {
++            return false;
++        }
++        workspace.tiling_layer.consume_or_expel(&window, dir)
++    }
++
++    pub fn scroll_toggle_workspace_mode(
++        &mut self,
++        seat: &Seat<State>,
++        config_helper: &cosmic_config::Config,
++    ) -> bool {
++        let output = seat.active_output();
++        let Some(set) = self.workspaces.sets.get_mut(&output) else {
++            return false;
++        };
++        let idx = set.active;
++        let Some(workspace) = set.workspaces.get_mut(idx) else {
++            return false;
++        };
++        let next = match workspace.tiling_layer.tiling_mode() {
++            TilingMode::Grid => TilingMode::Scrolling,
++            TilingMode::Scrolling => TilingMode::Grid,
++        };
++        workspace.tiling_layer.set_tiling_mode(next);
++        let key = format!("{}:{}", output.name(), idx);
++        self.workspaces.workspace_tiling_modes.insert(key.clone(), next);
++        set.workspace_tiling_modes.insert(key, next);
++        let modes = self.workspaces.workspace_tiling_modes.clone();
++        let helper = config_helper.clone();
++        thread::spawn(move || {
++            if let Err(err) = helper.set("workspace_tiling_modes", modes) {
++                error!(?err, "Failed to update workspace_tiling_modes key");
++            }
++        });
++        true
++    }
++
+     pub fn minimize_request<S>(&mut self, surface: &S, modal: ModalBehavior)
+     where
+         CosmicSurface: PartialEq<S>,
+@@ -4803,7 +5355,23 @@
+             let geometry = set.sticky_layer.element_geometry(mapped).unwrap();
+             (ManagedLayer::Sticky, &mut set.sticky_layer, geometry)
+         } else if let Some(workspace) = self.space_for_mut(mapped) {
+-            let layer = if workspace.is_tiled(&mapped.active_window()) {
++            let is_tiled = workspace.is_tiled(&mapped.active_window());
++            if is_tiled
++                && workspace.tiling_enabled
++                && workspace.tiling_layer.scrolling.is_scrolling()
++                && mapped.maximized_state.lock().unwrap().is_none()
++            {
++                // In Scrolling mode, client maximize requests (double-click titlebar,
++                // maximize button, or initial `should_be_maximized`) expand the column
++                // natively inside the strip instead of overlaying floating_layer.
++                if animate {
++                    workspace.tiling_layer.toggle_maximize_column(mapped);
++                } else {
++                    workspace.tiling_layer.set_maximize_column(mapped, true);
++                }
++                return;
++            }
++            let layer = if is_tiled {
+                 ManagedLayer::Tiling
+             } else {
+                 ManagedLayer::Floating
+@@ -4869,9 +5437,22 @@
+                 None
+             }
+         } else if let Some(workspace) = self.space_for_mut(mapped) {
+-            workspace
+-                .unmaximize_request(mapped)
+-                .map(|geo| geo.size.as_logical())
++            if mapped.maximized_state.lock().unwrap().is_none()
++                && workspace.tiling_enabled
++                && workspace.tiling_layer.scrolling.is_scrolling()
++                && workspace.is_tiled(&mapped.active_window())
++                && workspace.tiling_layer.is_column_maximized(mapped)
++            {
++                workspace.tiling_layer.set_maximize_column(mapped, false);
++                workspace
++                    .tiling_layer
++                    .element_geometry(mapped)
++                    .map(|geo| geo.size.as_logical())
++            } else {
++                workspace
++                    .unmaximize_request(mapped)
++                    .map(|geo| geo.size.as_logical())
++            }
+         } else {
+             None
+         }
+diff --git a/src/shell/workspace.rs b/src/shell/workspace.rs
+--- a/src/shell/workspace.rs	2026-12-31 18:55:37.391285676 +0530
++++ b/src/shell/workspace.rs	2027-01-01 03:45:36.060697501 +0530
+@@ -1,6 +1,6 @@
+ use crate::backend::render::wayland::SurfaceRenderElement;
+ use crate::shell::focus::FocusTarget;
+-use crate::shell::layout::tiling::RestoreTilingState;
++use crate::shell::layout::tiling::{RestoreTilingState, ScrollingConfig, TilingMode};
+ use crate::wayland::handlers::xdg_activation::ActivationContext;
+ use crate::{
+     backend::render::{BackdropShader, element::AsGlowRenderer},
+@@ -388,7 +388,28 @@
+         theme: cosmic::Theme,
+         appearance: AppearanceConfig,
+     ) -> Workspace {
+-        let tiling_layer = TilingLayout::new(theme.clone(), appearance, &output);
++        Self::new_with_mode(
++            handle,
++            output,
++            tiling_enabled,
++            TilingMode::Grid,
++            ScrollingConfig::default(),
++            theme,
++            appearance,
++        )
++    }
++
++    pub fn new_with_mode(
++        handle: WorkspaceHandle,
++        output: Output,
++        tiling_enabled: bool,
++        tiling_mode: TilingMode,
++        scrolling_config: ScrollingConfig,
++        theme: cosmic::Theme,
++        appearance: AppearanceConfig,
++    ) -> Workspace {
++        let tiling_layer =
++            TilingLayout::new_with_mode(theme.clone(), appearance, &output, tiling_mode, scrolling_config);
+         let floating_layer = FloatingLayout::new(theme, appearance, &output);
+         let output_match = output_match_for_output(&output);
+ 
+@@ -422,7 +443,28 @@
+         theme: cosmic::Theme,
+         appearance: AppearanceConfig,
+     ) -> Self {
+-        let tiling_layer = TilingLayout::new(theme.clone(), appearance, &output);
++        Self::from_pinned_with_mode(
++            pinned,
++            handle,
++            output,
++            TilingMode::Grid,
++            ScrollingConfig::default(),
++            theme,
++            appearance,
++        )
++    }
++
++    pub fn from_pinned_with_mode(
++        pinned: &PinnedWorkspace,
++        handle: WorkspaceHandle,
++        output: Output,
++        tiling_mode: TilingMode,
++        scrolling_config: ScrollingConfig,
++        theme: cosmic::Theme,
++        appearance: AppearanceConfig,
++    ) -> Self {
++        let tiling_layer =
++            TilingLayout::new_with_mode(theme.clone(), appearance, &output, tiling_mode, scrolling_config);
+         let floating_layer = FloatingLayout::new(theme, appearance, &output);
+         let output_match = output_match_for_output(&output);
+ 
+@@ -1471,6 +1513,12 @@
+             self.tiling_enabled = false;
+         }
+         for (window, original_layer) in maximized_windows {
++            if original_layer == ManagedLayer::Tiling && self.tiling_layer.scrolling.is_scrolling() {
++                window.maximized_state.lock().unwrap().take();
++                window.set_maximized(false);
++                self.tiling_layer.set_maximize_column(&window, true);
++                continue;
++            }
+             let mut original_geometry = self.element_geometry(&window).unwrap();
+             if let Some(pending_size) = window.pending_size() {
+                 original_geometry.size = pending_size.as_local();

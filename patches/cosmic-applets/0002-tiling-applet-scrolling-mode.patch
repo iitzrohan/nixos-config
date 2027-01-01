@@ -1,0 +1,863 @@
+diff -ruN a/cosmic-applet-tiling/i18n/en/cosmic_applet_tiling.ftl b/cosmic-applet-tiling/i18n/en/cosmic_applet_tiling.ftl
+--- a/cosmic-applet-tiling/i18n/en/cosmic_applet_tiling.ftl	2026-12-31 19:05:56.944592527 +0530
++++ b/cosmic-applet-tiling/i18n/en/cosmic_applet_tiling.ftl	2026-12-31 19:07:06.447834562 +0530
+@@ -1,9 +1,12 @@
+ tile-windows = Automatically tile windows
+ tile-current = Tile current workspace
++current-workspace = Current workspace
+ shortcuts = Shortcuts
+ navigate-windows = Navigate windows
+ move-window = Move window
+ toggle-floating-window = Toggle floating window
++cycle-column-width = Cycle column width
++center-column = Center column
+ view-all-shortcuts = View all shortcuts...
+ active-hint = Active hint
+ gaps = Gaps
+@@ -15,6 +18,8 @@
+ shift = Shift
+ arrow-keys = arrows
+ tiled = Tiled
++grid = Grid
++scrolling = Scrolling
+ floating = Floating
+ autotile-behavior = Tile windows on workspaces
+ new-workspace = New workspace behavior
+\ No newline at end of file
+diff -ruN a/cosmic-applet-tiling/src/wayland.rs b/cosmic-applet-tiling/src/wayland.rs
+--- a/cosmic-applet-tiling/src/wayland.rs	2026-12-31 19:05:56.947306870 +0530
++++ b/cosmic-applet-tiling/src/wayland.rs	2026-12-31 19:07:06.465834479 +0530
+@@ -32,13 +32,19 @@
+     protocol::wl_output::{self, WlOutput},
+ };
+ 
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct ActiveWorkspaceInfo {
++    pub tiling: TilingState,
++    pub key: Option<String>,
++}
++
+ #[derive(Debug, Clone)]
+ pub enum AppRequest {
+     TilingState(TilingState),
+     DefaultBehavior(TilingState),
+ }
+ 
+-pub fn spawn_workspaces(tx: mpsc::Sender<TilingState>) -> SyncSender<AppRequest> {
++pub fn spawn_workspaces(tx: mpsc::Sender<ActiveWorkspaceInfo>) -> SyncSender<AppRequest> {
+     let (workspaces_tx, workspaces_rx) = calloop::channel::sync_channel(100);
+ 
+     let socket = std::env::var("X_PRIVILEGED_WAYLAND_SOCKET")
+@@ -156,7 +162,7 @@
+ #[derive(Debug)]
+ pub struct State {
+     running: bool,
+-    tx: mpsc::Sender<TilingState>,
++    tx: mpsc::Sender<ActiveWorkspaceInfo>,
+     configured_output: String,
+     expected_output: Option<WlOutput>,
+     output_state: OutputState,
+@@ -168,32 +174,41 @@
+ }
+ 
+ impl State {
+-    pub fn tiling_state(&self) -> Option<TilingState> {
++    pub fn active_workspace_info(&self) -> Option<ActiveWorkspaceInfo> {
+         self.workspace_state.workspace_groups().find_map(|g| {
+-            if g.outputs
+-                .iter()
+-                .any(|o| Some(o) == self.expected_output.as_ref())
+-            {
+-                g.workspaces
+-                    .iter()
+-                    .filter_map(|handle| self.workspace_state.workspace_info(handle))
+-                    .find_map(|w| {
+-                        if w.state.contains(ext_workspace_handle_v1::State::Active) {
+-                            w.tiling.and_then(|e| {
+-                                if let WEnum::Value(v) = e {
+-                                    Some(v)
+-                                } else {
+-                                    error!("No tiling state for the workspace");
+-                                    None
+-                                }
+-                            })
+-                        } else {
+-                            None
+-                        }
+-                    })
++            let output = if let Some(expected) = self.expected_output.as_ref() {
++                if !g.outputs.iter().any(|o| o == expected) {
++                    return None;
++                }
++                Some(expected)
+             } else {
+-                None
+-            }
++                g.outputs.first()
++            };
++            let output_name = output
++                .and_then(|o| self.output_state.info(o))
++                .and_then(|info| info.name.clone())
++                .or_else(|| {
++                    (!self.configured_output.is_empty()).then(|| self.configured_output.clone())
++                });
++            g.workspaces
++                .iter()
++                .filter_map(|handle| self.workspace_state.workspace_info(handle))
++                .find_map(|w| {
++                    if w.state.contains(ext_workspace_handle_v1::State::Active) {
++                        w.tiling.and_then(|e| {
++                            if let WEnum::Value(v) = e {
++                                let idx = w.coordinates.first().copied().unwrap_or(0);
++                                let key = output_name.as_ref().map(|name| format!("{name}:{idx}"));
++                                Some(ActiveWorkspaceInfo { tiling: v, key })
++                            } else {
++                                error!("No tiling state for the workspace");
++                                None
++                            }
++                        })
++                    } else {
++                        None
++                    }
++                })
+         })
+     }
+ }
+@@ -220,7 +235,7 @@
+         if info.name.as_deref() == Some(&self.configured_output) {
+             self.expected_output = Some(output);
+             if self.have_workspaces {
+-                if let Some(s) = self.tiling_state() {
++                if let Some(s) = self.active_workspace_info() {
+                     let _ = block_on(self.tx.send(s));
+                 }
+             }
+@@ -251,7 +266,7 @@
+ 
+     fn done(&mut self) {
+         self.have_workspaces = true;
+-        if let Some(s) = self.tiling_state() {
++        if let Some(s) = self.active_workspace_info() {
+             let _ = block_on(self.tx.send(s));
+         }
+     }
+diff -ruN a/cosmic-applet-tiling/src/wayland_subscription.rs b/cosmic-applet-tiling/src/wayland_subscription.rs
+--- a/cosmic-applet-tiling/src/wayland_subscription.rs	2026-12-31 19:05:56.947306870 +0530
++++ b/cosmic-applet-tiling/src/wayland_subscription.rs	2026-12-31 19:07:06.483834396 +0530
+@@ -1,23 +1,22 @@
+ // Copyright 2023 System76 <info@system76.com>
+ // SPDX-License-Identifier: GPL-3.0-only
+ 
+-use crate::wayland::{self, AppRequest};
++use crate::wayland::{self, ActiveWorkspaceInfo, AppRequest};
+ use cctk::sctk::reexports::calloop::channel::SyncSender;
+ use cosmic::iced::{
+     self, Subscription,
+     futures::{self, SinkExt, StreamExt, channel::mpsc},
+     stream,
+ };
+-use cosmic_protocols::workspace::v2::client::zcosmic_workspace_handle_v2::TilingState;
+ use std::sync::LazyLock;
+ use tokio::sync::Mutex;
+ 
+-pub static WAYLAND_RX: LazyLock<Mutex<Option<mpsc::Receiver<TilingState>>>> =
++pub static WAYLAND_RX: LazyLock<Mutex<Option<mpsc::Receiver<ActiveWorkspaceInfo>>>> =
+     LazyLock::new(|| Mutex::new(None));
+ 
+ #[derive(Debug, Clone)]
+ pub enum WorkspacesUpdate {
+-    State(TilingState),
++    State(ActiveWorkspaceInfo),
+     Started(SyncSender<AppRequest>),
+     Errored,
+ }
+@@ -71,7 +70,7 @@
+ }
+ 
+ pub struct WorkspacesWatcher {
+-    rx: mpsc::Receiver<TilingState>,
++    rx: mpsc::Receiver<ActiveWorkspaceInfo>,
+     tx: SyncSender<AppRequest>,
+ }
+ 
+diff -ruN a/cosmic-applet-tiling/src/window.rs b/cosmic-applet-tiling/src/window.rs
+--- a/cosmic-applet-tiling/src/window.rs	2026-12-31 19:05:56.947306870 +0530
++++ b/cosmic-applet-tiling/src/window.rs	2026-12-31 19:22:47.971735987 +0530
+@@ -2,7 +2,10 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ 
+ use crate::{
+-    fl, wayland::AppRequest, wayland_subscription, wayland_subscription::WorkspacesUpdate,
++    fl,
++    wayland::{ActiveWorkspaceInfo, AppRequest},
++    wayland_subscription,
++    wayland_subscription::WorkspacesUpdate,
+ };
+ use cctk::sctk::reexports::calloop::channel::SyncSender;
+ use cosmic::{
+@@ -19,37 +22,315 @@
+     },
+     surface, theme,
+     widget::{
+-        container, divider,
++        divider,
+         segmented_button::{self, Entity, SingleSelectModel},
+         segmented_control, text, toggler,
+     },
+ };
+ use cosmic_comp_config::{CosmicCompConfig, TileBehavior};
+ use cosmic_protocols::workspace::v2::client::zcosmic_workspace_handle_v2::TilingState;
+-use std::{thread, time::Instant};
++use std::{collections::BTreeMap, path::PathBuf, thread};
+ use tracing::error;
+ 
+ const ID: &str = "com.system76.CosmicAppletTiling";
+ const ON: &str = "com.system76.CosmicAppletTiling.On";
+ const OFF: &str = "com.system76.CosmicAppletTiling.Off";
+ 
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++enum TilingMode {
++    #[default]
++    Grid,
++    Scrolling,
++}
++
++impl TilingMode {
++    fn as_ron(self) -> &'static str {
++        match self {
++            TilingMode::Grid => "Grid",
++            TilingMode::Scrolling => "Scrolling",
++        }
++    }
++
++    fn from_ron(raw: &str) -> Option<Self> {
++        match raw.trim().trim_matches('"') {
++            "Grid" => Some(TilingMode::Grid),
++            "Scrolling" => Some(TilingMode::Scrolling),
++            _ => None,
++        }
++    }
++}
++
++fn comp_config_dir() -> Option<PathBuf> {
++    let base = std::env::var_os("XDG_CONFIG_HOME")
++        .map(PathBuf::from)
++        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
++    Some(base.join("cosmic/com.system76.CosmicComp/v1"))
++}
++
++fn write_comp_key_atomic(key: &str, contents: &str) -> std::io::Result<()> {
++    let Some(dir) = comp_config_dir() else {
++        return Ok(());
++    };
++    std::fs::create_dir_all(&dir)?;
++    let target = dir.join(key);
++    let tmp = dir.join(format!(".{key}.tmp.{}", std::process::id()));
++    std::fs::write(&tmp, contents)?;
++    std::fs::rename(&tmp, &target)
++}
++
++fn read_tiling_mode() -> TilingMode {
++    comp_config_dir()
++        .and_then(|d| std::fs::read_to_string(d.join("tiling_mode")).ok())
++        .and_then(|s| TilingMode::from_ron(&s))
++        .unwrap_or_default()
++}
++
++fn write_tiling_mode(mode: TilingMode) {
++    if let Err(err) = write_comp_key_atomic("tiling_mode", mode.as_ron()) {
++        error!(?err, "Failed to write tiling_mode");
++    }
++}
++
++fn read_workspace_tiling_modes() -> BTreeMap<String, TilingMode> {
++    let mut map = BTreeMap::new();
++    let Some(raw) = comp_config_dir()
++        .and_then(|d| std::fs::read_to_string(d.join("workspace_tiling_modes")).ok())
++    else {
++        return map;
++    };
++    let body = raw.trim().trim_start_matches('{').trim_end_matches('}');
++    for entry in body.split(',') {
++        let entry = entry.trim();
++        if entry.is_empty() {
++            continue;
++        }
++        let Some((k, v)) = entry.rsplit_once(':') else {
++            continue;
++        };
++        let key = k.trim().trim_matches('"');
++        if !key.is_empty()
++            && let Some(mode) = TilingMode::from_ron(v)
++        {
++            map.insert(key.to_string(), mode);
++        }
++    }
++    map
++}
++
++fn write_workspace_tiling_modes(modes: &BTreeMap<String, TilingMode>) {
++    let mut ron = String::from("{\n");
++    for (k, v) in modes {
++        let escaped = k.replace('\\', "\\\\").replace('"', "\\\"");
++        ron.push_str(&format!("    \"{escaped}\": {},\n", v.as_ron()));
++    }
++    ron.push('}');
++    if let Err(err) = write_comp_key_atomic("workspace_tiling_modes", &ron) {
++        error!(?err, "Failed to write workspace_tiling_modes");
++    }
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum WorkspaceLayout {
++    Floating,
++    Grid,
++    Scrolling,
++}
++
++#[derive(Debug, Clone)]
++struct ShortcutHints {
++    navigate: String,
++    move_window: String,
++    toggle_floating: String,
++    cycle_width: String,
++    center_column: String,
++}
++
++impl Default for ShortcutHints {
++    fn default() -> Self {
++        Self {
++            navigate: format!("{} + {}", fl!("super"), fl!("arrow-keys")),
++            move_window: format!("{} + {} + {}", fl!("shift"), fl!("super"), fl!("arrow-keys")),
++            toggle_floating: format!("{} + G", fl!("super")),
++            cycle_width: format!("{} + R", fl!("super")),
++            center_column: format!("{} + E", fl!("super")),
++        }
++    }
++}
++
++fn load_shortcut_hints() -> ShortcutHints {
++    let mut hints = ShortcutHints::default();
++    let Some(custom_path) = shortcuts_custom_path() else {
++        return hints;
++    };
++    let Ok(content) = std::fs::read_to_string(&custom_path) else {
++        return hints;
++    };
++
++    let mut focus_bindings: BTreeMap<&str, (Vec<String>, String)> = BTreeMap::new();
++    let mut move_bindings: BTreeMap<&str, (Vec<String>, String)> = BTreeMap::new();
++
++    for line in content.lines() {
++        let Some((mods, key, action)) = parse_shortcut_line(line) else {
++            continue;
++        };
++        match action {
++            "Focus(Up)" => {
++                focus_bindings.insert("Up", (mods, key));
++            }
++            "Focus(Down)" => {
++                focus_bindings.insert("Down", (mods, key));
++            }
++            "Focus(Left)" => {
++                focus_bindings.insert("Left", (mods, key));
++            }
++            "Focus(Right)" => {
++                focus_bindings.insert("Right", (mods, key));
++            }
++            "Move(Up)" => {
++                move_bindings.insert("Up", (mods, key));
++            }
++            "Move(Down)" => {
++                move_bindings.insert("Down", (mods, key));
++            }
++            "Move(Left)" => {
++                move_bindings.insert("Left", (mods, key));
++            }
++            "Move(Right)" => {
++                move_bindings.insert("Right", (mods, key));
++            }
++            "ToggleFloating" | "ToggleWindowFloating" => {
++                hints.toggle_floating = format_binding(&mods, &format_key(&key));
++            }
++            "Spawn(\"cosmic-scroll:cycle-width\")" => {
++                hints.cycle_width = format_binding(&mods, &format_key(&key));
++            }
++            "Spawn(\"cosmic-scroll:center-column\")" => {
++                hints.center_column = format_binding(&mods, &format_key(&key));
++            }
++            _ => {}
++        }
++    }
++
++    if let Some(formatted) = format_directional_group(&focus_bindings) {
++        hints.navigate = formatted;
++    }
++    if let Some(formatted) = format_directional_group(&move_bindings) {
++        hints.move_window = formatted;
++    }
++
++    hints
++}
++
++fn shortcuts_custom_path() -> Option<PathBuf> {
++    let base = std::env::var_os("XDG_CONFIG_HOME")
++        .map(PathBuf::from)
++        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
++    Some(base.join("cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom"))
++}
++
++fn parse_shortcut_line(line: &str) -> Option<(Vec<String>, String, &str)> {
++    let trimmed = line.trim().trim_end_matches(',');
++    let (lhs, rhs) = trimmed.split_once("):")?;
++    let action = rhs.trim();
++    let mods_start = lhs.find("modifiers:")?;
++    let bracket_open = lhs[mods_start..].find('[')? + mods_start + 1;
++    let bracket_close = lhs[bracket_open..].find(']')? + bracket_open;
++    let mods = lhs[bracket_open..bracket_close]
++        .split(',')
++        .map(str::trim)
++        .filter(|s| !s.is_empty())
++        .map(ToString::to_string)
++        .collect::<Vec<_>>();
++
++    let key_start = lhs.find("key:")?;
++    let q1 = lhs[key_start..].find('"')? + key_start + 1;
++    let q2 = lhs[q1..].find('"')? + q1;
++    let key = lhs[q1..q2].to_string();
++
++    Some((mods, key, action))
++}
++
++fn format_directional_group(map: &BTreeMap<&str, (Vec<String>, String)>) -> Option<String> {
++    let up = map.get("Up")?;
++    let down = map.get("Down")?;
++    let left = map.get("Left")?;
++    let right = map.get("Right")?;
++    if up.0 != down.0 || up.0 != left.0 || up.0 != right.0 {
++        return None;
++    }
++    let keys = [
++        up.1.to_ascii_lowercase(),
++        left.1.to_ascii_lowercase(),
++        down.1.to_ascii_lowercase(),
++        right.1.to_ascii_lowercase(),
++    ];
++    let group_name = if keys == ["w", "a", "s", "d"] {
++        "WASD".to_string()
++    } else if keys == ["up", "left", "down", "right"] {
++        fl!("arrow-keys")
++    } else if keys == ["k", "h", "j", "l"] {
++        "HJKL".to_string()
++    } else {
++        return None;
++    };
++    Some(format_binding(&up.0, &group_name))
++}
++
++fn format_binding(mods: &[String], key_display: &str) -> String {
++    let mut parts: Vec<String> = mods
++        .iter()
++        .map(|m| match m.as_str() {
++            "Super" => fl!("super"),
++            "Shift" => fl!("shift"),
++            "Ctrl" => "Ctrl".to_string(),
++            "Alt" => "Alt".to_string(),
++            other => other.to_string(),
++        })
++        .collect();
++    parts.push(key_display.to_string());
++    parts.join(" + ")
++}
++
++fn format_key(key: &str) -> String {
++    if key.len() == 1 {
++        key.to_ascii_uppercase()
++    } else {
++        match key {
++            "bracketleft" => "[".to_string(),
++            "bracketright" => "]".to_string(),
++            "space" => "Space".to_string(),
++            other => other.to_string(),
++        }
++    }
++}
++
+ pub struct Window {
+     core: Core,
+     popup: Option<Id>,
+     config: CosmicCompConfig,
+     config_helper: Config,
++    default_tiling_mode: TilingMode,
++    workspace_tiling_modes: BTreeMap<String, TilingMode>,
++    active_workspace_key: Option<String>,
++    current_workspace_model: segmented_button::SingleSelectModel,
++    current_floating_entity: Entity,
++    current_grid_entity: Entity,
++    current_scrolling_entity: Entity,
+     new_workspace_behavior_model: segmented_button::SingleSelectModel,
+-    new_workspace_entity: Entity,
++    new_floating_entity: Entity,
++    new_grid_entity: Entity,
++    new_scrolling_entity: Entity,
+     /// may not match the config value if behavior is per-workspace
+     autotiled: bool,
+     workspace_tx: Option<SyncSender<AppRequest>>,
++    shortcuts: ShortcutHints,
+ }
+ 
+ #[derive(Clone, Debug)]
+ pub enum Message {
+     TogglePopup,
+     PopupClosed(Id),
+-    ToggleTileWindows(bool),
++    CurrentWorkspace(Entity),
+     ToggleActiveHint(bool),
+     MyConfigUpdate(Box<CosmicCompConfig>),
+     WorkspaceUpdate(WorkspacesUpdate),
+@@ -58,6 +339,51 @@
+     Surface(surface::Action<Message>),
+ }
+ 
++impl Window {
++    fn current_workspace_layout(&self) -> WorkspaceLayout {
++        if !self.autotiled {
++            return WorkspaceLayout::Floating;
++        }
++        let mode = self
++            .active_workspace_key
++            .as_deref()
++            .and_then(|key| self.workspace_tiling_modes.get(key).copied())
++            .unwrap_or(self.default_tiling_mode);
++        match mode {
++            TilingMode::Grid => WorkspaceLayout::Grid,
++            TilingMode::Scrolling => WorkspaceLayout::Scrolling,
++        }
++    }
++
++    fn sync_current_workspace_model(&mut self) {
++        let entity = match self.current_workspace_layout() {
++            WorkspaceLayout::Floating => self.current_floating_entity,
++            WorkspaceLayout::Grid => self.current_grid_entity,
++            WorkspaceLayout::Scrolling => self.current_scrolling_entity,
++        };
++        self.current_workspace_model.activate(entity);
++    }
++
++    fn sync_new_workspace_model(&mut self) {
++        let entity = if !self.config.autotile {
++            self.new_floating_entity
++        } else {
++            match self.default_tiling_mode {
++                TilingMode::Grid => self.new_grid_entity,
++                TilingMode::Scrolling => self.new_scrolling_entity,
++            }
++        };
++        self.new_workspace_behavior_model.activate(entity);
++    }
++
++    fn reload_scrolling_config(&mut self) {
++        self.default_tiling_mode = read_tiling_mode();
++        self.workspace_tiling_modes = read_workspace_tiling_modes();
++        self.sync_current_workspace_model();
++        self.sync_new_workspace_model();
++    }
++}
++
+ impl cosmic::Application for Window {
+     type Executor = cosmic::SingleThreadExecutor;
+     type Flags = ();
+@@ -87,31 +413,53 @@
+             error!(?err, "Failed to set autotile behavior to PerWorkspace");
+         }
+ 
+-        let mut new_workspace_behavior_model = SingleSelectModel::default();
+-        let new_workspace_entity = new_workspace_behavior_model
++        let default_tiling_mode = read_tiling_mode();
++        let workspace_tiling_modes = read_workspace_tiling_modes();
++
++        let mut current_workspace_model = SingleSelectModel::default();
++        let current_floating_entity = current_workspace_model
+             .insert()
+-            .text(fl!("tiled"))
++            .text(fl!("floating"))
+             .id();
+-        let floating = new_workspace_behavior_model
++        let current_grid_entity = current_workspace_model.insert().text(fl!("grid")).id();
++        let current_scrolling_entity = current_workspace_model
++            .insert()
++            .text(fl!("scrolling"))
++            .id();
++
++        let mut new_workspace_behavior_model = SingleSelectModel::default();
++        let new_floating_entity = new_workspace_behavior_model
+             .insert()
+             .text(fl!("floating"))
+             .id();
+-        new_workspace_behavior_model.activate(if config.autotile {
+-            new_workspace_entity
+-        } else {
+-            floating
+-        });
++        let new_grid_entity = new_workspace_behavior_model.insert().text(fl!("grid")).id();
++        let new_scrolling_entity = new_workspace_behavior_model
++            .insert()
++            .text(fl!("scrolling"))
++            .id();
+ 
+-        let window = Self {
++        let mut window = Self {
+             core,
+             popup: None,
+             autotiled: config.autotile,
+             config,
+             config_helper,
++            default_tiling_mode,
++            workspace_tiling_modes,
++            active_workspace_key: None,
++            current_workspace_model,
++            current_floating_entity,
++            current_grid_entity,
++            current_scrolling_entity,
+             new_workspace_behavior_model,
+-            new_workspace_entity,
++            new_floating_entity,
++            new_grid_entity,
++            new_scrolling_entity,
+             workspace_tx: None,
++            shortcuts: load_shortcut_hints(),
+         };
++        window.sync_current_workspace_model();
++        window.sync_new_workspace_model();
+         (window, Task::none())
+     }
+ 
+@@ -131,9 +479,10 @@
+     fn update(&mut self, message: Self::Message) -> app::Task<Self::Message> {
+         match message {
+             Message::WorkspaceUpdate(msg) => match msg {
+-                WorkspacesUpdate::State(state) => {
+-                    self.autotiled = matches!(state, TilingState::TilingEnabled);
+-                    if self.popup.is_some() {}
++                WorkspacesUpdate::State(ActiveWorkspaceInfo { tiling, key }) => {
++                    self.autotiled = matches!(tiling, TilingState::TilingEnabled);
++                    self.active_workspace_key = key;
++                    self.sync_current_workspace_model();
+                 }
+                 WorkspacesUpdate::Started(tx) => {
+                     self.workspace_tx = Some(tx);
+@@ -146,6 +495,8 @@
+                 return if let Some(p) = self.popup.take() {
+                     destroy_popup(p)
+                 } else {
++                    self.reload_scrolling_config();
++                    self.shortcuts = load_shortcut_hints();
+                     return cosmic::surface::surface_task(cosmic::surface::action::app_popup(
+                         |_| Default::default(),
+                         |app: &mut Self| {
+@@ -169,19 +520,52 @@
+                     self.popup = None;
+                 }
+             }
+-            Message::ToggleTileWindows(toggled) => {
+-                self.autotiled = toggled;
+-
+-                // set via protocol
+-                if let Some(tx) = self.workspace_tx.as_ref() {
+-                    let state = if toggled {
+-                        TilingState::TilingEnabled
+-                    } else {
+-                        TilingState::FloatingOnly
+-                    };
++            Message::CurrentWorkspace(e) => {
++                self.current_workspace_model.activate(e);
++                let target = if e == self.current_floating_entity {
++                    WorkspaceLayout::Floating
++                } else if e == self.current_scrolling_entity {
++                    WorkspaceLayout::Scrolling
++                } else {
++                    WorkspaceLayout::Grid
++                };
+ 
+-                    if let Err(err) = tx.send(AppRequest::TilingState(state)) {
+-                        error!("Failed to send the tiling state update. {err:?}");
++                match target {
++                    WorkspaceLayout::Floating => {
++                        self.autotiled = false;
++                        if let Some(tx) = self.workspace_tx.as_ref()
++                            && let Err(err) =
++                                tx.send(AppRequest::TilingState(TilingState::FloatingOnly))
++                        {
++                            error!("Failed to send the tiling state update. {err:?}");
++                        }
++                    }
++                    WorkspaceLayout::Grid | WorkspaceLayout::Scrolling => {
++                        let mode = match target {
++                            WorkspaceLayout::Scrolling => TilingMode::Scrolling,
++                            _ => TilingMode::Grid,
++                        };
++                        if !self.autotiled {
++                            self.autotiled = true;
++                            if let Some(tx) = self.workspace_tx.as_ref()
++                                && let Err(err) =
++                                    tx.send(AppRequest::TilingState(TilingState::TilingEnabled))
++                            {
++                                error!("Failed to send the tiling state update. {err:?}");
++                            }
++                        }
++                        if let Some(key) = self.active_workspace_key.clone() {
++                            self.workspace_tiling_modes.insert(key, mode);
++                            let modes = self.workspace_tiling_modes.clone();
++                            thread::spawn(move || {
++                                write_workspace_tiling_modes(&modes);
++                            });
++                        } else {
++                            self.default_tiling_mode = mode;
++                            thread::spawn(move || {
++                                write_tiling_mode(mode);
++                            });
++                        }
+                     }
+                 }
+             }
+@@ -196,19 +580,22 @@
+                 });
+             }
+             Message::MyConfigUpdate(c) => {
+-                if c.autotile != self.config.autotile {
+-                    self.new_workspace_behavior_model
+-                        .activate_position(if c.autotile { 0 } else { 1 });
+-                }
+-
+                 self.config = *c;
++                self.reload_scrolling_config();
+             }
+             Message::NewWorkspace(e) => {
+-                let autotile_new = self.new_workspace_entity == e;
+-                self.config.autotile = autotile_new;
+                 self.new_workspace_behavior_model.activate(e);
+-                // set the config autotile behavior
+-                let helper = self.config_helper.clone();
++                let (autotile_new, mode_opt) = if e == self.new_floating_entity {
++                    (false, None)
++                } else if e == self.new_scrolling_entity {
++                    (true, Some(TilingMode::Scrolling))
++                } else {
++                    (true, Some(TilingMode::Grid))
++                };
++                self.config.autotile = autotile_new;
++                if let Some(mode) = mode_opt {
++                    self.default_tiling_mode = mode;
++                }
+ 
+                 if let Some(tx) = self.workspace_tx.as_ref() {
+                     let state = if autotile_new {
+@@ -222,10 +609,14 @@
+                     }
+                 }
+ 
++                let helper = self.config_helper.clone();
+                 thread::spawn(move || {
+                     if let Err(err) = helper.set("autotile", autotile_new) {
+                         error!(?err, "Failed to set autotile {autotile_new:?}");
+                     }
++                    if let Some(mode) = mode_opt {
++                        write_tiling_mode(mode);
++                    }
+                 });
+             }
+             Message::OpenSettings => {
+@@ -256,17 +647,23 @@
+             ..
+         } = theme::active().cosmic().spacing;
+ 
++        let current_workspace_button =
++            segmented_control::horizontal(&self.current_workspace_model)
++                .on_activate(Message::CurrentWorkspace);
+         let new_workspace_behavior_button =
+             segmented_control::horizontal(&self.new_workspace_behavior_model)
+                 .on_activate(Message::NewWorkspace);
+-        let content_list = column![
+-            padded_control(container(
+-                toggler(self.autotiled)
+-                    .on_toggle(Message::ToggleTileWindows)
+-                    .text_size(14)
+-                    .width(Length::Fill)
+-                    .label(fl!("tile-current"))
+-            )),
++
++        let is_scrolling = self.current_workspace_layout() == WorkspaceLayout::Scrolling;
++
++        let mut content_list = column![
++            padded_control(
++                column![
++                    text::body(fl!("current-workspace")),
++                    current_workspace_button,
++                ]
++                .spacing(space_xxxs)
++            ),
+             padded_control(divider::horizontal::default()).padding([space_xxs, space_s]),
+             padded_control(
+                 column![
+@@ -278,34 +675,45 @@
+             padded_control(divider::horizontal::default()).padding([space_xxs, space_s]),
+             padded_control(row!(
+                 text::body(fl!("navigate-windows")).width(Length::Fill),
+-                text::body(format!("{} + {}", fl!("super"), fl!("arrow-keys"))),
++                text::body(self.shortcuts.navigate.clone()),
+             )),
+             padded_control(row!(
+                 text::body(fl!("move-window")).width(Length::Fill),
+-                text::body(format!(
+-                    "{} + {} + {}",
+-                    fl!("shift"),
+-                    fl!("super"),
+-                    fl!("arrow-keys")
+-                )),
++                text::body(self.shortcuts.move_window.clone()),
+             )),
+             padded_control(row!(
+                 text::body(fl!("toggle-floating-window")).width(Length::Fill),
+-                text::body(format!("{} + G", fl!("super"))),
++                text::body(self.shortcuts.toggle_floating.clone()),
+             )),
+-            padded_control(divider::horizontal::default()).padding([space_xxs, space_s]),
+-            padded_control(
++        ]
++        .padding([8, 0]);
++
++        if is_scrolling {
++            content_list = content_list
++                .push(padded_control(row!(
++                    text::body(fl!("cycle-column-width")).width(Length::Fill),
++                    text::body(self.shortcuts.cycle_width.clone()),
++                )))
++                .push(padded_control(row!(
++                    text::body(fl!("center-column")).width(Length::Fill),
++                    text::body(self.shortcuts.center_column.clone()),
++                )));
++        }
++
++        content_list = content_list
++            .push(padded_control(divider::horizontal::default()).padding([space_xxs, space_s]))
++            .push(padded_control(
+                 toggler(self.config.active_hint)
+                     .on_toggle(Message::ToggleActiveHint)
+                     .label(fl!("active-hint"))
+                     .text_size(14)
+                     .width(Length::Fill),
+-            ),
+-            padded_control(divider::horizontal::default()).padding([space_xxs, space_s]),
+-            menu_button(text::body(fl!("window-management-settings")))
+-                .on_press(Message::OpenSettings)
+-        ]
+-        .padding([8, 0]);
++            ))
++            .push(padded_control(divider::horizontal::default()).padding([space_xxs, space_s]))
++            .push(
++                menu_button(text::body(fl!("window-management-settings")))
++                    .on_press(Message::OpenSettings),
++            );
+ 
+         self.core.applet.popup_container(content_list).into()
+     }

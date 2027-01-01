@@ -15,7 +15,6 @@
     desktop.cosmic = {
       enable = true;
       notchPanel = true;
-      macosKeys = true;
       # Dynamic workspace layout (auto-creates slots on launch, auto-cleans when closed):
       #   WS 1: Empty / scratch (Terminal, Files, utilities open on current workspace)
       #   WS 2: Browsers (Firefox, Chrome)
@@ -56,11 +55,10 @@
         }
       ];
     };
-    # Alternative Niri + Noctalia v5 desktop (full macOS Cmd + COSMIC parity):
+    # Alternative Niri + Noctalia v5 desktop (full COSMIC parity):
     # desktop.niriNoctalia = {
     #   enable = true;
     #   notchBar = true;
-    #   macosKeys = true;
     #   barMode = "smart";
     #   dockMode = "smart";
     #   hostNiriConfig = ./niri.kdl;

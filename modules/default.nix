@@ -11,7 +11,6 @@
     ./core/flatpak.nix
     ./desktop/niri-noctalia.nix
     ./desktop/cosmic.nix
-    ./desktop/macos-keys.nix
     ./desktop/switch-cleanup.nix
     ./profiles/chrome.nix
     ./profiles/passkeys.nix

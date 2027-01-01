@@ -38,8 +38,6 @@ layout {
         proportion 0.33333
         proportion 0.5
         proportion 0.66667
-        proportion 0.85
-        proportion 1.0
     }
 
     default-column-width { proportion 0.5; }
@@ -232,10 +230,10 @@ binds {
     Mod+G hotkey-overlay-title="Open Browser (Google Chrome)" { spawn "google-chrome-stable"; }
     Mod+Z hotkey-overlay-title="Open Zed Editor" { spawn "zeditor"; }
     Mod+A hotkey-overlay-title="Open Antigravity" { spawn "antigravity"; }
-    Mod+S hotkey-overlay-title="Control Center (Noctalia)" { spawn "noctalia" "msg" "panel-toggle" "control-center"; }
+    Mod+Grave repeat=false { toggle-overview; }
     Mod+V hotkey-overlay-title="Clipboard History (Noctalia)" { spawn "noctalia" "msg" "panel-toggle" "clipboard"; }
     Mod+N hotkey-overlay-title="Notifications (Noctalia)" { spawn "noctalia" "msg" "panel-toggle" "notifications"; }
-    Mod+Shift+Comma hotkey-overlay-title="Noctalia Settings" { spawn "noctalia" "msg" "settings-toggle"; }
+    Mod+Ctrl+Q hotkey-overlay-title="Lock Screen (Noctalia)" { spawn "noctalia" "msg" "session" "lock"; }
     Mod+Shift+L hotkey-overlay-title="Lock Screen (Noctalia)" { spawn "noctalia" "msg" "session" "lock"; }
 
     // --- Quick Utilities ---
@@ -243,10 +241,7 @@ binds {
     Mod+Shift+K hotkey-overlay-title="Connect & Sync Panel (Noctalia)" { spawn "noctalia" "msg" "panel-toggle" "aurora/controls:panel" "connect"; }
     Mod+Shift+B hotkey-overlay-title="Toggle Top Bar Visibility" { spawn "noctalia" "msg" "bar-toggle"; }
     Mod+Shift+C hotkey-overlay-title="Color Picker (Noctalia)" { spawn "noctalia" "msg" "color-pick"; }
-    Mod+Shift+A hotkey-overlay-title="Annotate Screen (Noctalia)" { spawn "noctalia" "msg" "annotate"; }
-    Mod+Shift+Period hotkey-overlay-title="Emoji Picker (Noctalia)" { spawn "noctalia" "msg" "panel-toggle" "launcher" "/emo"; }
     Mod+Shift+I hotkey-overlay-title="Toggle Caffeine / Keep Awake" { spawn "noctalia" "msg" "caffeine-toggle"; }
-    Mod+Shift+D hotkey-overlay-title="Toggle Do Not Disturb" { spawn "noctalia" "msg" "notification-dnd-toggle"; }
     // Apple F6 (Do Not Disturb) key
     XF86NotificationCenter hotkey-overlay-title="Toggle Do Not Disturb" { spawn "noctalia" "msg" "notification-dnd-toggle"; }
     Mod+Shift+P hotkey-overlay-title="Cycle Power Profile" { spawn "noctalia" "msg" "power-cycle"; }
@@ -256,7 +251,6 @@ binds {
     Mod+Shift+4 hotkey-overlay-title="Screenshot Region" { spawn "noctalia" "msg" "screenshot-region"; }
     Mod+Shift+5 hotkey-overlay-title="Screenshot Annotate" { spawn "noctalia" "msg" "screenshot-annotate"; }
     Mod+Shift+6 hotkey-overlay-title="Screen Recorder (Kooha)" { spawn "kooha"; }
-    Mod+Shift+S hotkey-overlay-title="Screenshot Region" { spawn "noctalia" "msg" "screenshot-region"; }
     Print hotkey-overlay-title="Screenshot Region" { spawn "noctalia" "msg" "screenshot-region"; }
     Ctrl+Print hotkey-overlay-title="Screenshot Fullscreen" { spawn "noctalia" "msg" "screenshot-fullscreen"; }
     Alt+Print hotkey-overlay-title="Screenshot Window" { spawn "noctalia" "msg" "screenshot-window"; }
@@ -281,19 +275,27 @@ binds {
     Mod+Down  { focus-window-down; }
     Mod+Up    { focus-window-up; }
     Mod+Right { focus-column-right; }
+    Mod+W     { focus-window-up; }
+    Mod+A     { focus-column-left; }
+    Mod+S     { focus-window-down; }
+    Mod+D     { focus-column-right; }
     Mod+H     { focus-column-left; }
     Mod+J     { focus-window-down; }
     Mod+K     { focus-window-up; }
     Mod+L     { focus-column-right; }
 
-    Mod+Ctrl+Left  { move-column-left; }
-    Mod+Ctrl+Down  { move-window-down; }
-    Mod+Ctrl+Up    { move-window-up; }
-    Mod+Ctrl+Right { move-column-right; }
-    Mod+Ctrl+H     { move-column-left; }
-    Mod+Ctrl+J     { move-window-down; }
-    Mod+Ctrl+K     { move-window-up; }
-    Mod+Ctrl+L     { move-column-right; }
+    Mod+Shift+Left  { move-column-left; }
+    Mod+Shift+Down  { move-window-down; }
+    Mod+Shift+Up    { move-window-up; }
+    Mod+Shift+Right { move-column-right; }
+    Mod+Shift+W     { move-window-up; }
+    Mod+Shift+A     { move-column-left; }
+    Mod+Shift+S     { move-window-down; }
+    Mod+Shift+D     { move-column-right; }
+    Mod+Shift+H     { move-column-left; }
+    Mod+Shift+J     { move-window-down; }
+    Mod+Shift+K     { move-window-up; }
+    Mod+Shift+L     { move-column-right; }
 
     Mod+Home { focus-column-first; }
     Mod+End  { focus-column-last; }
@@ -325,6 +327,16 @@ binds {
     Mod+Alt+Shift+Right { move-workspace-to-monitor-right; }
 
     // --- Workspaces ---
+    Mod+Comma          { focus-workspace-up; }
+    Mod+Period         { focus-workspace-down; }
+    Mod+Shift+Comma    { move-column-to-workspace-up; }
+    Mod+Shift+Period   { move-column-to-workspace-down; }
+    Mod+Ctrl+W         { focus-workspace-up; }
+    Mod+Ctrl+S         { focus-workspace-down; }
+    Mod+Ctrl+Shift+W   { move-column-to-workspace-up; }
+    Mod+Ctrl+Shift+S   { move-column-to-workspace-down; }
+    Mod+Tab            { focus-workspace-down; }
+    Mod+Shift+Tab      { focus-workspace-up; }
     Mod+Page_Down      { focus-workspace-down; }
     Mod+Page_Up        { focus-workspace-up; }
     Mod+U              { focus-workspace-down; }
@@ -368,17 +380,15 @@ binds {
     // --- Sizing, Stacking, Floating & Fullscreen ---
     Mod+BracketLeft  { consume-or-expel-window-left; }
     Mod+BracketRight { consume-or-expel-window-right; }
-    Mod+Comma        { consume-window-into-column; }
-    Mod+Period       { expel-window-from-column; }
 
     Mod+R       { switch-preset-column-width; }
     Mod+Shift+R { switch-preset-window-height; }
     Mod+Ctrl+R  { reset-window-height; }
     Mod+F       { maximize-column; }
     Mod+Shift+F { fullscreen-window; }
-    Mod+C       { center-column; }
-    Mod+W       { toggle-column-tabbed-display; }
-    Mod+Shift+Space { toggle-window-floating; }
+    Mod+E       { center-column; }
+    Mod+C       { toggle-column-tabbed-display; }
+    Mod+G       { toggle-window-floating; }
     Mod+Ctrl+Space  { switch-focus-between-floating-and-tiling; }
 
     Mod+Minus       { set-column-width "-10%"; }
@@ -391,9 +401,6 @@ binds {
     Mod+Ctrl+Shift+E { quit; }
     Mod+Ctrl+Shift+P { power-off-monitors; }
 }
-
-// Optional macOS Command-key binds overlay (auto-linked when my.desktop.niriNoctalia.macosKeys = true)
-include optional=true "macos-keys.kdl"
 
 // Optional user-local overrides (untracked; live-reloaded by Niri without rebuilds)
 include optional=true "local.kdl"
