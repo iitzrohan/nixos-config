@@ -117,11 +117,17 @@ in
   config = lib.mkIf (activeProfile != null) {
     systemd.user.services.aurora-desktop-profile-sync = {
       description = "Zero-trace desktop profile switch cleanup (${activeProfile})";
-      wantedBy = [ "default.target" ];
+      wantedBy = [ "basic.target" ];
       before = [
         "systemd-tmpfiles-setup.service"
+        "basic.target"
         "graphical-session-pre.target"
       ];
+      conflicts = [ "shutdown.target" ];
+      unitConfig = {
+        DefaultDependencies = false;
+        ConditionUser = "!@system";
+      };
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${syncScript}/bin/aurora-desktop-profile-sync";
